@@ -1,0 +1,8 @@
+{
+  "game_sha256_after": "46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389",
+  "native_core_sha256": "b9326a8b44493b08ccb31f05379f89fd7d20a7bb6beedff23387011adbd42981",
+  "staged_loader_removed": true,
+  "revision": "eaed86d5aeb81f8f96777b1e2eddedf94b944cb1",
+  "launcher": "v1.10.124",
+  "game_sha256_before": "46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389"
+}

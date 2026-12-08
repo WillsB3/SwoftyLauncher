@@ -1,0 +1,5 @@
+SWOFTY_WEATHER_TEST=seed=1990;r=clear:8,light_rain:9:2:0.33,heavy_rain:9:2:0.66,clear:0:2: set on every session.weather.setup before the handlers run
+evidence evaluator maps 0.33000 to 0.21700 and 0.66000 to 0.78300
+setup chain armed (SWOFTY_WEATHER_CHAIN=1): session.weather.setup fires, below Career Mode Editor's weather wrap
+session type 15: seed 1990 (a handler) forced for this build, released after it
+r: rebuilt from the script (4 state(s))
