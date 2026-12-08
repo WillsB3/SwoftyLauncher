@@ -1,0 +1,5 @@
+[lens-evidence] registration=0
+[lens-evidence] phase=1 camera=3 data=0
+[lens-evidence] phase=2 camera=3 data=0
+[stock-lens] suppressed its first matched indexed draw
+[lens-evidence] phase=3 camera=3 data=0
