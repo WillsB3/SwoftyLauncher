@@ -1,0 +1,18 @@
+2026-12-09 00:21:01.619 [40520] [view] kind=unknown flags=menu valid=0 serial=1
+2026-12-09 00:21:08.964 [40520] [theatre-lens-test] pretrack_arm=0 release=0
+2026-12-09 00:22:11.062 [45560] [view] kind=other flags=replay valid=1 serial=2
+2026-12-09 00:22:11.068 [24216] [view] kind=unknown flags=menu valid=0 serial=3
+2026-12-09 00:22:11.082 [41232] [view] kind=other flags=replay valid=1 serial=4
+2026-12-09 00:22:11.204 [26912] [view] kind=trackside flags=replay valid=1 serial=5
+2026-12-09 00:22:13.868 [47316] [view] kind=tcam flags=replay valid=1 serial=6
+2026-12-09 00:22:16.349 [24216] [stock-lens-audit] view=2 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:22:33.730 [40520] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:22:33.777 [40356] [stock-lens-audit] view=2 flags=2 suppressed=1 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:22:33.777 [40356] [stock-lens] suppressed its first matched indexed draw
+2026-12-09 00:22:57.006 [40520] [theatre-lens-test] request=0 result=0 data=0
+2026-12-09 00:22:58.042 [40520] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:22:58.195 [45560] [view] kind=unknown flags=menu valid=0 serial=7
+2026-12-09 00:22:58.203 [ 6084] [stock-lens-audit] view=0 flags=8 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+Written 2026-12-09 00:22:49 (local), 108 s after the core attached, periodic
+frames: 5489 (5490 from the game's frame index, now 5491; 0 from flow-state ticks while it is not updated)
+presents: 5490 (50.8/s, 1.00 per game frame); intervals p50 13.38 ms, p99 82.88, p99.9 655.00, max 1760.7 ms, 24.7% uneven (over 20% and 1 ms off the previous one), change p99 77.12 ms, 956 over 2x the median; inside Present average 0.25 ms, max 10.78 ms; sync interval 1 (VSync on) in 66%, tearing flag in 0%

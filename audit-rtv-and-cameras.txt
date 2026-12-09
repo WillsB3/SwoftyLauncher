@@ -1,0 +1,43 @@
+2026-12-09 00:10:07.293 [ 7892] [view] kind=unknown flags=menu valid=0 serial=1
+2026-12-09 00:10:14.473 [ 7892] [theatre-lens-test] pretrack_arm=0 release=0
+2026-12-09 00:11:14.560 [43360] [view] kind=other flags=replay valid=1 serial=2
+2026-12-09 00:11:14.567 [ 9532] [view] kind=unknown flags=menu valid=0 serial=3
+2026-12-09 00:11:14.577 [23200] [view] kind=other flags=replay valid=1 serial=4
+2026-12-09 00:11:14.698 [21580] [view] kind=trackside flags=replay valid=1 serial=5
+2026-12-09 00:11:17.702 [37272] [view] kind=tcam flags=replay valid=1 serial=6
+2026-12-09 00:11:20.516 [14584] [stock-lens-audit] view=2 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:12:13.045 [ 7892] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:12:13.099 [45424] [stock-lens-audit] view=2 flags=2 suppressed=1 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:12:50.038 [ 7892] [theatre-lens-test] request=0 result=0 data=0
+2026-12-09 00:12:51.104 [ 7892] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:12:51.322 [28052] [view] kind=tcam_offset flags=replay valid=1 serial=7
+2026-12-09 00:12:51.330 [21296] [stock-lens-audit] view=3 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:12:51.381 [21296] [stock-lens-audit] view=3 flags=2 suppressed=1 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:12:52.861 [ 7892] [theatre-lens-test] request=0 result=0 data=0
+2026-12-09 00:12:53.869 [ 7892] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:12:54.067 [14584] [view] kind=chase_near flags=replay valid=1 serial=8
+2026-12-09 00:12:54.074 [23200] [stock-lens-audit] view=4 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:12:55.606 [ 7892] [theatre-lens-test] request=0 result=0 data=0
+2026-12-09 00:12:56.695 [ 7892] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:12:56.811 [21296] [view] kind=chase_far flags=replay valid=1 serial=9
+2026-12-09 00:12:56.819 [27144] [stock-lens-audit] view=5 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:12:58.457 [ 7892] [theatre-lens-test] request=0 result=0 data=0
+2026-12-09 00:12:59.431 [ 7892] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:12:59.566 [45424] [view] kind=wing flags=replay valid=1 serial=10
+2026-12-09 00:12:59.573 [27144] [stock-lens-audit] view=11 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:13:01.167 [14584] [view] kind=nose flags=replay valid=1 serial=11
+2026-12-09 00:13:01.174 [27144] [stock-lens-audit] view=9 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:13:02.797 [45424] [view] kind=nose_alt flags=replay valid=1 serial=12
+2026-12-09 00:13:02.803 [45424] [stock-lens-audit] view=10 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:13:04.421 [28052] [view] kind=cockpit flags=replay valid=1 serial=13
+2026-12-09 00:13:04.428 [ 9532] [stock-lens-audit] view=1 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:13:04.452 [21296] [stock-lens-audit] view=1 flags=2 suppressed=1 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:13:06.022 [ 7892] [theatre-lens-test] request=0 result=0 data=0
+2026-12-09 00:13:06.934 [ 7892] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:13:07.170 [ 9532] [view] kind=trackside flags=replay valid=1 serial=14
+2026-12-09 00:13:07.177 [21580] [stock-lens-audit] view=7 flags=2 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
+2026-12-09 00:13:08.788 [ 7892] [theatre-lens-test] request=0 result=0 data=0
+2026-12-09 00:13:09.766 [ 7892] [theatre-lens-test] request=1 result=0 data=0
+2026-12-09 00:13:09.909 [29572] [view] kind=tcam flags=replay valid=1 serial=15
+2026-12-09 00:13:11.661 [45424] [view] kind=unknown flags=menu valid=0 serial=16
+2026-12-09 00:13:11.701 [21296] [stock-lens-audit] view=0 flags=8 suppressed=0 target=2293x960 format=26 name=eaid://ego_package/mainRenderTarget.image
