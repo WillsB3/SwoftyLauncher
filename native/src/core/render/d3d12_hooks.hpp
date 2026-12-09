@@ -135,6 +135,7 @@ struct ListState {
 };
 
 bool arm_list_state();
+ID3D12PipelineState *bound_pipeline(ID3D12GraphicsCommandList *list);
 bool list_state(ID3D12GraphicsCommandList *list, ListState &out);
 void restore_list_state(ID3D12GraphicsCommandList *list, const ListState &s);
 

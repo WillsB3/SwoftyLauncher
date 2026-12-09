@@ -5,6 +5,7 @@
 #include "core/hud/arm_policy.hpp"
 #include "core/hud/hardware_settings.hpp"
 #include "core/runtime/runtime.hpp"
+#include "core/render/stock_lens.hpp"
 
 #include <swofty/mixin.hpp>
 
@@ -468,4 +469,45 @@ extern "C" __declspec(dllexport) int SwoftyCorePostfxSetData(const char *addon_i
         pipeline.recorder.any_data.store(!pipeline.recorder.pass_data.empty(), std::memory_order_relaxed);
     }
     return running ? 0 : 1;
+}
+
+namespace render::postfx {
+
+bool suppress_stock_lens()
+{
+    const std::unique_lock lock(pipeline.lock, std::try_to_lock);
+    if (!lock || !pipeline.device_armed || pipeline.broken || pipeline.killed)
+        return false;
+    const auto view = frontend::view::current();
+    for (const RenderPass &p : pipeline.config.passes) {
+        if (p.output >= 0 || !p.pso || !p.on || p.off || p.ruled_off ||
+            !pipeline.stock_lens.eligible(p.addon_id, p.name, pipeline.frame_count, view.serial, p.when, view.kind, view.flags,
+                                          view.valid) ||
+            pipeline.config.addon_off(p.addon_id))
+            continue;
+        const std::unique_lock data(pipeline.recorder.data_lock, std::try_to_lock);
+        if (!data)
+            return false;
+        if (pipeline.recorder.pass_data.find(DataStore::key(p.addon_id, p.name)))
+            return true;
+    }
+    return false;
+}
+
+}
+
+extern "C" __declspec(dllexport) int SwoftyCorePostfxReplaceStockLens(const char *addon_id, const char *pass, bool enabled)
+{
+    using namespace render::postfx;
+    if (!addon_id || !*addon_id || !pass || !*pass)
+        return -1;
+    const std::string owner = lower(addon_id);
+    if (addon_at(__builtin_return_address(0)) != owner)
+        return -3;
+    // Register before entering the track, so the hooks see the game create the stock pipeline.
+    if (enabled && !render::d3d12::arm_stock_lens())
+        return 1;
+    const std::lock_guard lock(pipeline.lock);
+    pipeline.stock_lens.set(owner, pass, enabled);
+    return 0;
 }

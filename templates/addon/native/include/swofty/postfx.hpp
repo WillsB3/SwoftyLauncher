@@ -59,6 +59,21 @@ inline Result set_data(const char *addon_id, const char *pass, const void *data,
                      : Result::invalid;
 }
 
+// Opt in before entering the track. The owned final pass must use an explicit onboard view filter and
+// publish nonempty data. ok means the request was accepted; stock remains until the replacement records.
+// Pass false to release only this addon's request for this pass. Any eligible request suppresses the draw.
+// The core retains stock on unsupported builds and unrecognized draws.
+inline Result replace_stock_lens(const char *addon_id, const char *pass, bool enabled)
+{
+    using Fn = int (*)(const char *, const char *, bool);
+    HMODULE core = GetModuleHandleW(L"swofty_core.dll");
+    auto fn = core ? reinterpret_cast<Fn>(GetProcAddress(core, "SwoftyCorePostfxReplaceStockLens")) : nullptr;
+    if (!fn)
+        return Result::unavailable;
+    int r = fn(addon_id, pass, enabled);
+    return r == 0 ? Result::ok : r == -3 ? Result::denied : r == 1 ? Result::unavailable : Result::invalid;
+}
+
 template <class T> Result set_data(const char *addon_id, const char *pass, const T &value)
 {
     return set_data(addon_id, pass, &value, uint32_t(sizeof(T)));

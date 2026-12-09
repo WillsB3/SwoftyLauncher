@@ -218,6 +218,8 @@ void STDMETHODCALLTYPE compute_view_hook(ID3D12GraphicsCommandList *l, UINT i, D
 
 }
 
+ID3D12PipelineState *bound_pipeline(ID3D12GraphicsCommandList *list) { return hooks.pso ? tracked(list)->pso : nullptr; }
+
 bool list_state(ID3D12GraphicsCommandList *list, ListState &out)
 {
     if (!hooks.reset)

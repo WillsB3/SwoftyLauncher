@@ -7,6 +7,7 @@
 #include "core/render/postfx/gpu.hpp"
 #include "core/render/postfx/list_placement.hpp"
 #include "core/render/postfx/pass_recorder.hpp"
+#include "core/render/postfx/stock_lens_logic.hpp"
 #include "core/render/postfx/report.hpp"
 #include "core/render/postfx/resource_watch.hpp"
 #include "core/render/postfx/rules.hpp"
@@ -33,6 +34,7 @@ public:
     BurstProbe burst;
     GpuContext gpu;
     PassRecorder recorder{*this};
+    StockLensRequests stock_lens;
     FrameTextures frame{*this};
     RetireQueue retired;
     FrameReport report;
