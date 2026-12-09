@@ -1134,14 +1134,16 @@ private:
     void read_wheel_surface(const uintptr_t (&wheels)[4], Tyre &t)
     {
         namespace S = L::wheel_surface;
+        t.surface_ok = false;
         for (unsigned w = 0; w < 4; w++) {
             t.surface[w] = 12;
             uintptr_t rec = 0;
             uint32_t wide = 0;
-            if (m_.get(wheels[w] + S::surface, rec) && rec && !(rec & 7) && m_.get(rec + S::id, wide))
-                t.surface[w] = uint8_t(wide > 12 ? 12 : wide);
+            if (m_.get(wheels[w] + S::surface, rec) && rec && !(rec & 7) && m_.get(rec + S::id, wide) && wide <= 12) {
+                t.surface[w] = uint8_t(wide);
+                t.surface_ok = true;
+            }
         }
-        t.surface_ok = true;
     }
 
     // The UDP car status count of laps on the fitted set (0x142d00060): over the stint records in fitting order, each

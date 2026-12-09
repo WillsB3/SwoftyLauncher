@@ -29,7 +29,7 @@ struct Sites {
     uintptr_t ers_mode = 0;     // Zero uses the KB layout; other builds supply their independently checked displacement.
     bool tyre_damage = false;   // The wheel puncture chain (runtime::car_layout::PUNCTURES) is proven on this build.
     bool wheel_chain = false;   // The same wheel chain, for the tyre wear read; true where PUNCTURES is proven.
-    bool wheel_surface = false; // The wheel surface pointer (live_car::SURFACE_FIELDS) is proven on this build.
+    bool wheel_surface = false; // The wheel surface pointer (live_car::LIVE_WHEEL_SURFACE) is proven on this build.
 };
 
 enum Group : unsigned {

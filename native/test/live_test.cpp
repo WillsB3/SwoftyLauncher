@@ -1571,6 +1571,8 @@ static void test_detail()
     a.put<uintptr_t>(tyres + L::tyres::per_vehicle, vehicles);
     a.put<uintptr_t>(tyres + L::tyres::per_vehicle + 8, vehicles + 3 * 8);
     const float wear[3][4] = {{0.1f, 0.2f, 0.3f, 0.4f}, {0.f, 0.f, 0.05f, 0.05f}, {0.1f, 1.5f, 0.1f, 0.1f}};
+    namespace S = L::wheel_surface;
+    uintptr_t front_left_material = 0;
     for (unsigned i = 0; i < 3; i++) {
         uintptr_t c = comp[i] = a.alloc(L::tyres::hi);
         a.put<uintptr_t>(vehicles + 8 * i, c);
@@ -1579,9 +1581,16 @@ static void test_detail()
         a.put<uintptr_t>(physics + D::car, car);
         a.put<uintptr_t>(car + D::suspension, susp);
         for (unsigned k = 0; k < 4; k++) {
-            uintptr_t wheel = a.alloc(0xa0);
+            uintptr_t wheel = a.alloc(S::surface + 8);
             a.put<uintptr_t>(susp + D::wheels + 8 * k, wheel);
             a.put<float>(wheel + L::tyre_wear::wear, wear[i][k]);
+            if (i != 1) {
+                const uintptr_t material = a.alloc(S::id + 4);
+                a.put<uintptr_t>(wheel + S::surface, material);
+                a.put<uint32_t>(material + S::id, i == 0 ? 0u : 255u);
+                if (i == 0 && k == 2)
+                    front_left_material = material;
+            }
         }
     }
     uintptr_t stints = a.alloc(3 * L::tyres::set_stride);
@@ -1597,6 +1606,7 @@ static void test_detail()
 
     Sites sites = w.s;
     sites.wheel_chain = true;
+    sites.wheel_surface = true;
     Live live(w.mem(), sites, Gates::all());
     live.update(0.0);
     live.update(1.0);
@@ -1618,6 +1628,9 @@ static void test_detail()
     CHECK((d1.have & SWOFTY_LIVE_HAVE_TYRE_AGE) && d1.tyre_age_laps == 0 && d1.tyre_stint_laps == 0);
     CHECK(!(d2.have & SWOFTY_LIVE_HAVE_TYRE_AGE));
 
+    CHECK(live.cars[0].have & SWOFTY_LIVE_HAVE_SURFACE);
+    CHECK(!(live.cars[1].have & SWOFTY_LIVE_HAVE_SURFACE));
+    CHECK(!(live.cars[2].have & SWOFTY_LIVE_HAVE_SURFACE));
     put_lap(a, data[0], 4, 3.f, 0.f, 0.f, 0.f, false);
     put_lap(a, data[0], 3, 89.75f, 29.5f, 30.f, 30.25f, true);
     a.put<uint8_t>(data[0] + T::current_lap, 4);
@@ -1632,6 +1645,16 @@ static void test_detail()
     put_pair(a, data[0] + T::laps + 4 * T::stride + T::time_a, data[0] + T::laps + 4 * T::stride + T::time_b, NAN);
     live.update(2.5);
     CHECK(!(live.details[0].have & SWOFTY_LIVE_HAVE_LAP_TIMES) && !live.details[0].best_lap_ms);
+
+    double surface_sample_time = 3.5;
+    for (uint32_t code : {4u, 0u, 12u}) {
+        a.put<uint32_t>(front_left_material + S::id, code);
+        live.update(surface_sample_time);
+        surface_sample_time += 1.0;
+        CHECK(live.cars[0].have & SWOFTY_LIVE_HAVE_SURFACE);
+        CHECK(live.cars[0].surface[0] == 0 && live.cars[0].surface[1] == 0 && live.cars[0].surface[2] == code &&
+              live.cars[0].surface[3] == 0);
+    }
 
     Gates off = Gates::all();
     off.on[G_LAP_TIMES] = off.on[G_GRID] = off.on[G_TYRE_WEAR] = off.on[G_TYRE_AGE] = false;
@@ -1649,6 +1672,7 @@ static void test_detail()
     unproven.update(0.0);
     unproven.update(1.0);
     CHECK(!(unproven.details[1].have & SWOFTY_LIVE_HAVE_TYRE_WEAR) && (unproven.details[1].have & SWOFTY_LIVE_HAVE_TYRE_AGE));
+    CHECK(!(unproven.cars[0].have & SWOFTY_LIVE_HAVE_SURFACE));
 }
 
 static void test_session_clock()

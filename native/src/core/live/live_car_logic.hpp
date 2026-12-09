@@ -41,6 +41,9 @@ inline constexpr bp::Proof TRACK_WETNESS{"the track wetness (g_Game_WeatherSurfa
 // same there (re/tools/layoutcmp.py, sigport.py --witness; re/research/ea-1-0-145.md).
 inline constexpr bp::Proof CAR_TABLE{"the vehicle table's car, engine, gearbox, chassis, body, steering and aero fields",
                                      bp::proofs::VERIFIED_LAYOUT.builds | bp::bit(bp::Build::ea_1_0_145)};
+// Steam 26566308 reads the wheel material pointer and surface code in its four-wheel sampler.
+inline constexpr bp::Proof LIVE_WHEEL_SURFACE{"the live car wheel surface (CarWheel +0x200, material +0x78)",
+                                              bp::bit(bp::Build::kb) | bp::bit(bp::Build::steam_1_0_145)};
 inline constexpr bp::Proof SURFACE_FIELDS{"the wheel surface and wetness, chassis basis and body angular velocity "
                                           "(CarWheel +0x200, +0x280, CarChassis +0x190, body +0x210)",
                                           bp::bit(bp::Build::kb)};

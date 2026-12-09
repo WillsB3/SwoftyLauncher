@@ -38,7 +38,8 @@ binding of the set resolves on the port (3,698: 3,689 by hint, 9 by scan, `bindv
 | live car operations | `car_live.cpp` `setup` | **not proven**, 4 fields (below) | off (`car_proofs.hpp` `OPERATION_FIELDS`: KB only) |
 | live car wheel spin and slip (`wheels`) | `live_car_logic.hpp` | proven: `CarSuspension.wheels` +0x70, `CarWheel.spin_rate` +0x188, `slip_angle` +0x3b0, `slip_ratio` +0x3b4 | `live_car_logic.hpp` `WHEEL_FIELDS` |
 | live car track wetness (`wetness`) | `live_car_logic.hpp`, `live_car.cpp` (hard-coded RVA) | proven, below | `TRACK_WETNESS`, and the global is found by signature |
-| live car wheel surface and wetness, orientation, angular velocity | `live_car_logic.hpp` | not proven (no KB function found that reads +0x200, +0x280, +0x190 or +0x210 and ports) | off |
+| live state wheel contact surfaces | `live_car_logic.hpp`, `live_state.hpp` | proven, below | `LIVE_WHEEL_SURFACE` |
+| postfx wheel surface and wetness, orientation, angular velocity | `live_car_logic.hpp` | wetness, orientation and angular velocity unproven | off |
 | game database edits after the database is built | `gamedb.cpp` `late_inplace` | proven | `RECORD_CLASSES` names Steam 1.0.145; record classes found by signature |
 | Time Trial player name bridge | `player_name.cpp` `setup` | proven: `Game_PresenceNameCache_Lookup` 0x140816b10 = port 0x140816b60, 362/362 instructions equal, with the user id reads +8, +0x10, +0x39, +0x4c; the registry walk's functions and the four node vtables below | `copies.hpp` `TT_NAME_LAYOUT` names Steam 1.0.145; `REGISTRY_VTABLES` holds each build's vtables |
 | crash symbol names | `crash.cpp` `KB_STAMP` | n/a | names from the binding set on any exe that `symbols.tsv` does not cover |
@@ -69,6 +70,17 @@ State's ERS mode is per build already). The lever reads none of them. `site_Ai_T
 flag at the same displacement. Four readers of the wetness float `[reg + 0x3f0a38]` are equal on the port, each over
 its whole `.pdata` extent: 0x14013c8d0 (438/438), 0x140158da0 (84/84), 0x1403612c0 = 0x140361300 (219/219) and
 0x140a832a0 = 0x140a832f0 (96/96). The first reads the global's flags +0x3f0a8b and +0x3f0a8a just before the float.
+
+### Wheel contact surface
+
+Steam depot 26566308, executable SHA-256
+`46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389`.
+The four-wheel loop uses the car's suspension at `+0x580` (RVA `0x472b45a`)
+and the suspension's indexed wheel array at `+0x70` (RVA `0x472b461`).
+It loads the wheel's material pointer at `+0x200` (RVA `0x472b51c`), checks
+for null, then reads the 32-bit surface code at material `+0x78` (RVA
+`0x472b52c`). This proves the live wheel-surface read. The postfx gate
+still requires its own evidence for wheel wetness and chassis fields.
 
 ### Game database map and loaded flag (assets/dbread.cpp, assets/gamedb.cpp)
 
