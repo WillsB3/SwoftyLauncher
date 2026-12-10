@@ -1,0 +1,15 @@
+Windows Steam build 26566308, one-lap offline Monza Grand Prix, Swofty Core only.
+Native source 72ffe7243feeb0601f1e236696545f9f6294d914 (base 13dccf54d).
+Times are relative to PostRaceCameraControlInhibit entering.
+
+-0.001 s  View unknown / menu / invalid (serial 15)
+ 0.000 s  PostRaceCameraControlInhibit enters
+ 0.000 s  View cockpit / none / valid (serial 16)
+ 0.013 s  RSCameraInhibit and PTS enter
+ 0.285 s  RTTDOD enters
+ 0.387 s  finish-handoff.jpg capture written
+ 0.808 s  WinnerSequence enters
+ 0.808 s  View other / cutscene / valid (serial 17)
+ 4.301 s  winner-cutscene.jpg capture written
+
+Restoration check: the staged loader was removed and the executable SHA-256 matched the stock hash.
