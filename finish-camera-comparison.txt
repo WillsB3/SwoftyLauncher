@@ -1,0 +1,34 @@
+Monza Grand Prix, Windows Steam depot 26566308
+Patched loader: 72ffe7243feeb0601f1e236696545f9f6294d914
+Flow bf42fef7 = PostRaceCameraControlInhibit; 93596df1 = WinnerSequence
+Capture rows are write-completion times. Local paths and process IDs are omitted.
+
+Before the change: separate three-lap cockpit reproduction with an unpatched loader
+19:20:04.453 [view] kind=unknown flags=menu valid=0 serial=15
+19:20:04.454 [career] flow "#bf42fef7" None -> Entering (first sighting)
+19:20:05.388 [career] flow "#93596df1" None -> Entering (first sighting)
+19:20:05.388 [view] kind=other flags=cutscene valid=1 serial=16
+
+After the change: cockpit
+19:58:47.998 [view] kind=unknown flags=menu valid=0 serial=15
+19:58:47.999 [career] flow "#bf42fef7" None -> Entering (first sighting)
+19:58:47.999 [view] kind=cockpit flags=none valid=1 serial=16
+19:58:48.386 [capture] wrote frames/finish-handoff.png (3440x1440, format 28, 7746 KB, 250 ms off the render thread)
+19:58:48.807 [career] flow "#93596df1" None -> Entering (first sighting)
+19:58:48.807 [view] kind=other flags=cutscene valid=1 serial=17
+
+After the change: near-chase
+20:39:41.367 [view] kind=unknown flags=menu valid=0 serial=16
+20:39:41.368 [career] flow "#bf42fef7" None -> Entering (first sighting)
+20:39:41.368 [view] kind=chase_near flags=none valid=1 serial=17
+20:39:41.815 [capture] wrote frames/finish-handoff.png (3440x1440, format 28, 11014 KB, 313 ms off the render thread)
+20:39:42.143 [career] flow "#93596df1" None -> Entering (first sighting)
+20:39:42.143 [view] kind=other flags=cutscene valid=1 serial=18
+
+After the change: far-chase
+20:44:26.527 [view] kind=unknown flags=menu valid=0 serial=17
+20:44:26.528 [career] flow "#bf42fef7" None -> Entering (first sighting)
+20:44:26.528 [view] kind=chase_far flags=none valid=1 serial=18
+20:44:26.975 [capture] wrote frames/finish-handoff.png (3440x1440, format 28, 8366 KB, 266 ms off the render thread)
+20:44:27.285 [career] flow "#93596df1" None -> Entering (first sighting)
+20:44:27.285 [view] kind=other flags=cutscene valid=1 serial=19
