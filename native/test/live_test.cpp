@@ -5,6 +5,7 @@
 #include "core/live/live_snapshot.hpp"
 #include "core/live/live_telemetry_fill.hpp"
 #include "core/live/live_turns.hpp"
+#include "core/live/live_weather.hpp"
 #include "core/telemetry/telemetry_feed.hpp"
 #include "core/telemetry/udp_telemetry_logic.hpp"
 
@@ -2073,8 +2074,57 @@ static void test_readiness_rows()
     CHECK(L::pit::stops == 0x14 && L::pit::lane_flag_stride == 0x10);
 }
 
+static void live_weather_sample()
+{
+    constexpr uintptr_t slot = 0x10000, surface = 0x20000, owner = 0x30000;
+    struct Memory {
+        uintptr_t state = surface, tod = owner;
+        float rain = 0.66f, wetness = 0.55f;
+        bool wetness_readable = true;
+    } values;
+    auto read = [&](uintptr_t address, auto &value) {
+        auto copy = [&](const auto &from) {
+            if (sizeof from != sizeof value)
+                return false;
+            std::memcpy(&value, &from, sizeof value);
+            return true;
+        };
+        if (address == slot)
+            return copy(values.state);
+        if (address == surface + 0xd28)
+            return copy(values.tod);
+        if (address == surface + live_car::SURFACE_STATE_WETNESS && values.wetness_readable)
+            return copy(values.wetness);
+        if (address == owner + 0x318)
+            return copy(values.rain);
+        return false;
+    };
+    constexpr unsigned rain = SWOFTY_LIVE_WEATHER_HAVE_RAINFALL;
+    constexpr unsigned wetness = SWOFTY_LIVE_WEATHER_HAVE_TRACK_WETNESS;
+    auto both = sample_weather(slot, true, read);
+    CHECK(both.have == (rain | wetness) && both.rainfall == 0.66f && both.track_wetness == 0.55f);
+    values.rain = 0;
+    auto drying = sample_weather(slot, true, read);
+    CHECK(drying.have == (rain | wetness) && drying.rainfall == 0 && drying.track_wetness > 0);
+    CHECK(sample_weather(slot, false, read).have == wetness);
+    values.wetness_readable = false;
+    CHECK(sample_weather(slot, true, read).have == rain);
+    values.tod = 0;
+    CHECK(sample_weather(slot, true, read).have == 0);
+    values.wetness_readable = true;
+    values.tod = owner;
+    values.rain = std::nanf("");
+    CHECK(sample_weather(slot, true, read).have == wetness);
+    values.wetness = 1.5f;
+    CHECK(sample_weather(slot, true, read).have == 0);
+    values.state = 0;
+    CHECK(sample_weather(slot, true, read).have == 0);
+    CHECK(sample_weather(0, true, read).have == 0);
+}
+
 int main()
 {
+    live_weather_sample();
     test_order_gaps_cars();
     test_racers_without_ers();
     test_inert_and_gates();

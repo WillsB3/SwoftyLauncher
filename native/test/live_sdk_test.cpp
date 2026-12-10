@@ -23,6 +23,27 @@ static const SwoftyLiveImages *image_getter()
     return &test_images;
 }
 
+static int weather_getter(SwoftyLiveWeather *out)
+{
+    *out = {SWOFTY_LIVE_WEATHER_HAVE_TRACK_WETNESS, 0, 0.56f};
+    return SWOFTY_ASSET_OK;
+}
+
+static void weather_table_versions()
+{
+    SwoftyLive table{};
+    table.weather = weather_getter;
+    table.version = 7;
+    live::detail::set_table(&table);
+    CHECK(!live::weather());
+    table.version = 8;
+    auto weather = live::weather();
+    CHECK(weather && weather->have == SWOFTY_LIVE_WEATHER_HAVE_TRACK_WETNESS && weather->track_wetness == 0.56f);
+    table.weather = nullptr;
+    CHECK(!live::weather());
+    live::detail::set_table(nullptr);
+}
+
 static void image_table_versions()
 {
     SwoftyLive table{};
@@ -153,6 +174,7 @@ static void portraits()
 int main()
 {
     portraits();
+    weather_table_versions();
     image_table_versions();
     tyre_table_versions();
     car_detail_versions();

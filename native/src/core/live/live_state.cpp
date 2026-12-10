@@ -9,6 +9,8 @@
 #include "core/frontend/view_state.hpp"
 #include "core/live/live_hud.hpp"
 #include "core/live/live_udp.hpp"
+#include "core/live/live_weather.hpp"
+#include "core/live/weather_surface.hpp"
 #include "core/live/live_tyre_images.hpp"
 #include "core/live/race_control.hpp"
 #include "core/runtime/build.hpp"
@@ -86,6 +88,8 @@ constexpr lv::Group TELEMETRY_GROUPS[] = {lv::G_CAR_SYSTEMS, lv::G_ERS,   lv::G_
 bool g_on;
 bool g_forced;
 bool g_verify;
+uintptr_t g_weather_surface;
+bool g_rainfall_proven;
 lv::Sites g_sites;
 lv::Gates g_gates;
 std::unique_ptr<lv::Live> g_live;
@@ -262,6 +266,11 @@ void publish()
     g_snap.frame = ++g_frame;
     g_snap.valid = g_live->active();
     g_snap.ses = g_live->ses;
+    g_snap.weather = {};
+    if (g_snap.valid)
+        g_snap.weather = lv::sample_weather(g_weather_surface, g_rainfall_proven, [](uintptr_t address, auto &value) {
+            return kernel_copy(nullptr, address, &value, sizeof value);
+        });
     g_snap.memory_clock = g_live->ses.have & lv::CLOCK_HAVE;
     std::memcpy(g_snap.cars, g_live->cars, sizeof g_snap.cars);
     std::memcpy(g_snap.details, g_live->details, sizeof g_snap.details);
@@ -319,6 +328,18 @@ int live_session(SwoftyLiveSession *out)
     if (!read_snapshot(s))
         return SWOFTY_ASSET_UNAVAILABLE;
     *out = s.ses;
+    return SWOFTY_ASSET_OK;
+}
+
+int live_weather(SwoftyLiveWeather *out)
+{
+    if (!out)
+        return SWOFTY_ASSET_INVALID;
+    *out = {};
+    static thread_local lv::Snapshot s;
+    if (!read_snapshot(s) || !s.weather.have)
+        return SWOFTY_ASSET_UNAVAILABLE;
+    *out = s.weather;
     return SWOFTY_ASSET_OK;
 }
 
@@ -469,7 +490,8 @@ const SwoftyLive table = {SWOFTY_LIVE_VERSION,
                           driver_portraits::live_images,
                           live_tyre_icon_texture,
                           live_car_detail,
-                          driver_portraits::driver_portrait};
+                          driver_portraits::driver_portrait,
+                          live_weather};
 
 }
 
@@ -498,6 +520,10 @@ void live_setup()
     }
     lv::Mem mem;
     mem.fn = kernel_copy;
+    const auto running = runtime::running_build();
+    if (runtime::build_proof::proven_on(live_car::TRACK_WETNESS, running))
+        g_weather_surface = live_car::resolve_weather_surface();
+    g_rainfall_proven = runtime::build_proof::proven_on(lv::RAINFALL, running);
     g_sites.my_team_saved_badge = stamp == 1794312636u;
     g_live = std::make_unique<lv::Live>(mem, g_sites, g_gates);
     g_on = true;

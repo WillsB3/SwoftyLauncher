@@ -1825,7 +1825,7 @@ typedef struct SwoftyContentOps {
    Steam 26566308 build use the saved assignment for the active mode and loaded career slot; an unavailable
    saved assignment is not replaced by the entrant fallback.
    SWOFTY_ASSET_UNAVAILABLE when the reference cannot be read or the path does not fit cap. */
-#define SWOFTY_LIVE_VERSION 7
+#define SWOFTY_LIVE_VERSION 8
 #define SWOFTY_LIVE_MAX_CARS 32
 #define SWOFTY_LIVE_NO_GAP INT32_MIN
 
@@ -2152,6 +2152,17 @@ typedef struct SwoftyLiveCarDetail {
     uint32_t reserved[6];
 } SwoftyLiveCarDetail;
 
+#define SWOFTY_LIVE_WEATHER_HAVE_RAINFALL (1u << 0)
+#define SWOFTY_LIVE_WEATHER_HAVE_TRACK_WETNESS (1u << 1)
+
+typedef struct SwoftyLiveWeather {
+    uint32_t have;
+    /* The weather timeline's current rainfall intensity, on the game's scale. */
+    float rainfall;
+    /* Track-wide accumulated wetness, from 0 (dry) to 1 (wet). */
+    float track_wetness;
+} SwoftyLiveWeather;
+
 typedef struct SwoftyLiveImages SwoftyLiveImages;
 typedef struct SwoftyLive {
     uint32_t version;
@@ -2180,6 +2191,9 @@ typedef struct SwoftyLive {
        asks for it), INVALID for a short buffer or a bad car. The reference can come before its pixels: image answers
        UNAVAILABLE until the capture armed by images()->start_portraits has read them. */
     int (*driver_portrait)(uint32_t vehicle, char *reference, uint32_t cap);
+    /* Version 8: weather from the current live snapshot. Each value has its own bit; an absent field is zero.
+       UNAVAILABLE outside a live session or when neither value can be read, INVALID for a null output. */
+    int (*weather)(SwoftyLiveWeather *out);
 } SwoftyLive;
 
 /* Live car operations (standard library 1.6, experimental), from the core export SwoftyCoreCarOps; not a SwoftyApi

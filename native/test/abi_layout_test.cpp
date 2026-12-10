@@ -140,6 +140,9 @@ DETAIL
 
 // The table only grows: car_detail follows tyre_icon_texture.
 static_assert(offsetof(SwoftyLive, car_detail) == offsetof(SwoftyLive, tyre_icon_texture) + sizeof(void *));
+static_assert(offsetof(SwoftyLive, weather) == offsetof(SwoftyLive, driver_portrait) + sizeof(void *));
+static_assert(sizeof(SwoftyLiveWeather) == 12 && offsetof(SwoftyLiveWeather, rainfall) == 4 &&
+              offsetof(SwoftyLiveWeather, track_wetness) == 8);
 
 // SwoftyStandingsSeason and SwoftyStandingsRow (SwoftyCoreStandings, table version 1; 2 adds points_system).
 #define STANDINGS_SEASON                                                                                                         \

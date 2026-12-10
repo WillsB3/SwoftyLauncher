@@ -34,6 +34,7 @@ using Car = SwoftyLiveCar;
 using Session = SwoftyLiveSession;
 using Turn = SwoftyLiveTurn;
 using CarDetail = SwoftyLiveCarDetail;
+using Weather = SwoftyLiveWeather;
 
 constexpr uint32_t version = SWOFTY_LIVE_VERSION;
 constexpr uint32_t max_cars = SWOFTY_LIVE_MAX_CARS;
@@ -87,6 +88,15 @@ inline std::optional<Session> session()
     if (!t || !t->session || t->session(&s) != SWOFTY_ASSET_OK)
         return std::nullopt;
     return s;
+}
+
+inline std::optional<Weather> weather()
+{
+    auto t = detail::table();
+    Weather w{};
+    if (!t || t->version < 8 || !t->weather || t->weather(&w) != SWOFTY_ASSET_OK)
+        return std::nullopt;
+    return w;
 }
 
 inline std::optional<Car> car(uint32_t vehicle)

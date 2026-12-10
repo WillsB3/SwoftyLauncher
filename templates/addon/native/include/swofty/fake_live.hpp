@@ -36,7 +36,7 @@ public:
         table_ = {SWOFTY_LIVE_VERSION, &Live::t_available, &Live::t_session, &Live::t_car, &Live::t_subject,
                   &Live::t_turn,       &Live::t_track_turns, &Live::t_badge, &Live::t_seq,
                   &Live::t_driver_name, &Live::t_badge_texture, &Live::t_images, &Live::t_tyre_icon_texture,
-                  &Live::t_car_detail, &Live::t_driver_portrait};
+                  &Live::t_car_detail, &Live::t_driver_portrait, nullptr};
         images_ = {2, &Live::t_start, &Live::t_sources, &Live::t_image, &Live::t_clear, &Live::t_start_portraits,
                    &Live::t_image_full};
     }

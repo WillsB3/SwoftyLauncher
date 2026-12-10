@@ -13,6 +13,8 @@
 
 namespace live_car {
 
+inline constexpr size_t SURFACE_STATE_WETNESS = 0x3f0a38;
+
 struct Fields {
     bool table = false;
     bool wetness = false;

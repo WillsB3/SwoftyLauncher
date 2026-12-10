@@ -15,6 +15,7 @@ struct Snapshot {
     float turn_length = 0;
     uint64_t memory_clock = 0;
     SwoftyLiveSession ses;
+    SwoftyLiveWeather weather;
     SwoftyLiveCar cars[SWOFTY_LIVE_MAX_CARS];
     bool present[SWOFTY_LIVE_MAX_CARS];
     SwoftyLiveCarDetail details[SWOFTY_LIVE_MAX_CARS];

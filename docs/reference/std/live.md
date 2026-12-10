@@ -341,6 +341,21 @@ void on_frame(double)
 
 `camera` is the camera the game sets on its first viewport, the same value as the `[view] kind=…` log lines: while driving, the on-board camera the player picked (`SWOFTY_LIVE_CAMERA_COCKPIT`, `_TCAM` the TV pod, `_TCAM_OFFSET` the offset TV pod, `_CHASE_NEAR`, `_CHASE_FAR`, `_NOSE`, `_NOSE_ALT`, `_WING`), and `_TRACKSIDE`, `_REVERSE_POD` or `_OTHER` for the trackside, rear-view and cinematic cameras. It changes on the frame the game switches cameras, from the pause menu, the camera button or the game itself (the camera it starts a session on). An engine sound or an overlay that differs between the cockpit and the outside cameras reads `live::camera_in_cockpit(*s)`. `SWOFTY_LIVE_SHAVE_CAMERA` is clear in menus and before the core has seen a camera.
 
+### Live weather
+
+Live table version 8 appends `weather()`. C addons check the table version before calling
+`weather(SwoftyLiveWeather*)`. C++ addons can call `swofty::live::weather()`, which returns an optional
+sample. Read `have` for each value. A valid zero means dry. A clear bit means the value is unavailable.
+
+| Bit | Value |
+|---|---|
+| `SWOFTY_LIVE_WEATHER_HAVE_RAINFALL` | `rainfall`, the weather timeline's current rainfall intensity on the game's scale. Verified on Steam 1.0.145 (depot 26566308). |
+| `SWOFTY_LIVE_WEATHER_HAVE_TRACK_WETNESS` | `track_wetness`, the current track-wide accumulated wetness from 0 to 1, using the existing track wetness build proof. |
+
+The values come from the current Live snapshot. Track wetness can stay high after rainfall drops to zero.
+These are session-wide signals. They do not describe wetness under a particular tyre or whether the camera
+is sheltered. The call returns unavailable outside a live session and whenever neither reading is present.
+
 The game's MFD sits in the bottom right of the screen, and its tallest pages (an addon page with many rows) reach up to the middle of the screen. An overlay drawn in that corner moves or hides while `live::mfd_open(*s)` is true, so the MFD stays readable. `mfd_panel` is the value the game sends as `m_mfdPanelIndex` in its UDP telemetry. The core reads it from the game's MFD system where the MFD panel group reads ([When a group reads](#when-a-group-reads)), so it does not need the game's UDP output, and from the UDP packet where that group is off; the bit is clear only when neither source has it. In a race 0 is the car setup page, 1 pits, 2 damage, 3 engine, 4 temperatures, and the pages after those (addon pages among them) count on from 5.
 
 `suggested_gear` is the value the game sends as `m_suggestedGear` in the same packet, read from the game's suggested gear object and the player's gearbox assist where the suggested gear group reads, else from the packet: the gear its suggested gear HUD shows the player, 1 to 8, and 0 between the track's suggestion zones. The game suggests a gear only with the gearbox assist on Manual and Suggested Gear, so with any other gearbox assist the value stays 0 while the bit is set. Draw a suggested gear only while `live::suggested_gear(*s)` has a value.
