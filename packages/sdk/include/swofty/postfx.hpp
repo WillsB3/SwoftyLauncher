@@ -19,6 +19,7 @@ namespace swofty::postfx {
 // manifest, or the build left it out, e.g. its shader didn't compile). Nothing is kept for denied, unknown_pass,
 // invalid or too_big. Anything but ok means the pass draws nothing from these bytes this frame.
 enum class Result { ok, no_pass, unavailable, invalid, too_big, denied, unknown_pass };
+enum class StockEffect : uint32_t { lens_waterdrops = 0, dry_screen_splats = 1 };
 
 constexpr uint32_t data_max = 64 * 1024;
 
@@ -71,6 +72,18 @@ inline Result replace_stock_lens(const char *addon_id, const char *pass, bool en
     if (!fn)
         return Result::unavailable;
     int r = fn(addon_id, pass, enabled);
+    return r == 0 ? Result::ok : r == -3 ? Result::denied : r == 1 ? Result::unavailable : Result::invalid;
+}
+
+// Uses the owned pass's camera filter and replacement readiness. Target requests are independent.
+inline Result replace_stock_effect(const char *addon_id, const char *pass, StockEffect target, bool enabled)
+{
+    using Fn = int (*)(const char *, const char *, uint32_t, bool);
+    HMODULE core = GetModuleHandleW(L"swofty_core.dll");
+    auto fn = core ? reinterpret_cast<Fn>(GetProcAddress(core, "SwoftyCorePostfxReplaceStockEffect")) : nullptr;
+    if (!fn)
+        return target == StockEffect::lens_waterdrops ? replace_stock_lens(addon_id, pass, enabled) : Result::unavailable;
+    const int r = fn(addon_id, pass, static_cast<uint32_t>(target), enabled);
     return r == 0 ? Result::ok : r == -3 ? Result::denied : r == 1 ? Result::unavailable : Result::invalid;
 }
 

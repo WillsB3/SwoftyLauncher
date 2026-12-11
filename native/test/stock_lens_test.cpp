@@ -62,5 +62,19 @@ int main()
     requests.set("second", "lens", true);
     assert(!other(11, 5, cockpit, COCKPIT));
     assert(requests.eligible("first", "other", 11, 5, cockpit, COCKPIT, 0, true));
+    const auto dry = render::StockEffect::dry_screen_splats;
+    constexpr When offset{1u << TCAM_OFFSET, 0};
+    requests.set("first", "lens", true, dry);
+    assert(!requests.eligible("first", "lens", 12, 7, offset, TCAM_OFFSET, 0, true, dry));
+    requests.recorded("first", "lens", 12, 7);
+    assert(requests.eligible("first", "lens", 12, 7, offset, TCAM_OFFSET, 0, true, dry));
+    assert(!requests.eligible("first", "lens", 12, 7, offset, COCKPIT, 0, true, dry));
+    assert(!requests.eligible("first", "lens", 13, 8, offset, TCAM_OFFSET, 0, true, dry));
+    assert(!eligible(12, 7, cockpit, COCKPIT));
+    requests.set("first", "lens", true);
+    requests.recorded("first", "lens", 13, 9);
+    requests.set("first", "lens", false, dry);
+    assert(eligible(13, 9, cockpit, COCKPIT));
+    assert(!requests.eligible("first", "lens", 13, 9, offset, TCAM_OFFSET, 0, true, dry));
     puts("Stock lens suppression policy passed.");
 }

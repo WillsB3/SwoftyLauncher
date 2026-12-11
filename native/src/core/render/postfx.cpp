@@ -473,7 +473,7 @@ extern "C" __declspec(dllexport) int SwoftyCorePostfxSetData(const char *addon_i
 
 namespace render::postfx {
 
-bool suppress_stock_lens()
+bool suppress_stock_lens(StockEffect target)
 {
     const std::unique_lock lock(pipeline.lock, std::try_to_lock);
     if (!lock || !pipeline.device_armed || pipeline.broken || pipeline.killed)
@@ -482,7 +482,7 @@ bool suppress_stock_lens()
     for (const RenderPass &p : pipeline.config.passes) {
         if (p.output >= 0 || !p.pso || !p.on || p.off || p.ruled_off ||
             !pipeline.stock_lens.eligible(p.addon_id, p.name, pipeline.frame_count, view.serial, p.when, view.kind, view.flags,
-                                          view.valid) ||
+                                          view.valid, target) ||
             pipeline.config.addon_off(p.addon_id))
             continue;
         const std::unique_lock data(pipeline.recorder.data_lock, std::try_to_lock);
@@ -494,20 +494,35 @@ bool suppress_stock_lens()
     return false;
 }
 
-}
-
-extern "C" __declspec(dllexport) int SwoftyCorePostfxReplaceStockLens(const char *addon_id, const char *pass, bool enabled)
+static int replace_stock_effect(const char *addon_id, const char *pass, StockEffect target, bool enabled, void *caller)
 {
-    using namespace render::postfx;
     if (!addon_id || !*addon_id || !pass || !*pass)
         return -1;
     const std::string owner = lower(addon_id);
-    if (addon_at(__builtin_return_address(0)) != owner)
+    if (addon_at(caller) != owner)
         return -3;
     // Register before entering the track, so the hooks see the game create the stock pipeline.
     if (enabled && !render::d3d12::arm_stock_lens())
         return 1;
     const std::lock_guard lock(pipeline.lock);
-    pipeline.stock_lens.set(owner, pass, enabled);
+    pipeline.stock_lens.set(owner, pass, enabled, target);
     return 0;
+}
+
+}
+
+extern "C" __declspec(dllexport) int SwoftyCorePostfxReplaceStockLens(const char *addon_id, const char *pass, bool enabled)
+{
+    return render::postfx::replace_stock_effect(addon_id, pass, render::StockEffect::lens_waterdrops, enabled,
+                                                __builtin_return_address(0));
+}
+
+extern "C" __declspec(dllexport) int SwoftyCorePostfxReplaceStockEffect(const char *addon_id, const char *pass, uint32_t target,
+                                                                        bool enabled)
+{
+    using render::StockEffect;
+    if (target > static_cast<uint32_t>(StockEffect::dry_screen_splats))
+        return -1;
+    return render::postfx::replace_stock_effect(addon_id, pass, static_cast<StockEffect>(target), enabled,
+                                                __builtin_return_address(0));
 }

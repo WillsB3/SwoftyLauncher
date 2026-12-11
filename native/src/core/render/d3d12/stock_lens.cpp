@@ -4,6 +4,7 @@
 #include "core/render/d3d12_hooks.hpp"
 #include "core/runtime/build.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -14,15 +15,22 @@ namespace render::d3d12 {
 namespace {
 
 safetyhook::InlineHook create_graphics, create_stream, draw;
-std::array<std::atomic<ID3D12PipelineState *>, 8> matched{};
+using MatchedPipelines = std::array<std::atomic<ID3D12PipelineState *>, 8>;
+MatchedPipelines matched_water{}, matched_dry{};
 std::once_flag arm_once;
 std::mutex matched_lock;
 bool armed;
-std::atomic<bool> reported{false};
+std::atomic<bool> reported_water{false}, reported_dry{false};
 
 // The DXIL program hashes of the verified F1 25 screen-waterdrop graphics pair.
 constexpr uint8_t VS_HASH[] = {0xf8, 0x44, 0x2e, 0x43, 0xfe, 0x3f, 0x14, 0x59, 0x98, 0xee, 0x37, 0x53, 0x49, 0xfb, 0xf1, 0x26};
 constexpr uint8_t PS_HASH[] = {0xbf, 0x58, 0x92, 0x5d, 0xc5, 0xaa, 0x32, 0xf8, 0xc5, 0x30, 0x77, 0x13, 0x75, 0x37, 0x07, 0x53};
+
+// Verified on Steam 26566308 against indexed draws sampling both screen foliage atlas textures.
+constexpr uint8_t DRY_VS_HASH[] = {0x15, 0x90, 0x96, 0xb4, 0x48, 0x61, 0x82, 0xd4,
+                                   0x3e, 0xd1, 0x8e, 0x37, 0x57, 0xb8, 0xd9, 0x0d};
+constexpr uint8_t DRY_PS_HASH[] = {0x7a, 0xe5, 0xf9, 0x13, 0x02, 0x32, 0x90, 0x72,
+                                   0xf5, 0x3b, 0xa4, 0xb1, 0xe1, 0xad, 0x7c, 0x0f};
 
 UINT number(const uint8_t *p)
 {
@@ -49,15 +57,20 @@ bool matches(D3D12_SHADER_BYTECODE code, const uint8_t (&hash)[16])
     return false;
 }
 
-bool lens(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc)
+MatchedPipelines *lens(const D3D12_GRAPHICS_PIPELINE_STATE_DESC &desc)
 {
-    return desc.NumRenderTargets == 1 && desc.RTVFormats[0] == DXGI_FORMAT_R11G11B10_FLOAT &&
-           desc.PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE && desc.pRootSignature &&
-           !desc.HS.BytecodeLength && !desc.DS.BytecodeLength && !desc.GS.BytecodeLength && !desc.StreamOutput.NumEntries &&
-           matches(desc.VS, VS_HASH) && matches(desc.PS, PS_HASH);
+    if (desc.NumRenderTargets != 1 || desc.RTVFormats[0] != DXGI_FORMAT_R11G11B10_FLOAT ||
+        desc.PrimitiveTopologyType != D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE || !desc.pRootSignature || desc.HS.BytecodeLength ||
+        desc.DS.BytecodeLength || desc.GS.BytecodeLength || desc.StreamOutput.NumEntries)
+        return nullptr;
+    if (matches(desc.VS, VS_HASH) && matches(desc.PS, PS_HASH))
+        return &matched_water;
+    if (matches(desc.VS, DRY_VS_HASH) && matches(desc.PS, DRY_PS_HASH))
+        return &matched_dry;
+    return nullptr;
 }
 
-void remember(IUnknown *obj)
+void remember(IUnknown *obj, MatchedPipelines &matched)
 {
     ID3D12PipelineState *pso = nullptr;
     if (FAILED(obj->QueryInterface(IID_PPV_ARGS(&pso))))
@@ -95,7 +108,7 @@ template <class T> bool skip(const uint8_t *&bytes, size_t &size)
     return read(bytes, size, value);
 }
 
-bool lens(const D3D12_PIPELINE_STATE_STREAM_DESC &stream)
+MatchedPipelines *lens(const D3D12_PIPELINE_STATE_STREAM_DESC &stream)
 {
     const auto *bytes = static_cast<const uint8_t *>(stream.pPipelineStateSubobjectStream);
     auto size = stream.SizeInBytes;
@@ -178,45 +191,55 @@ bool lens(const D3D12_PIPELINE_STATE_STREAM_DESC &stream)
             break;
         }
         default:
-            return false;
+            return nullptr;
         }
         if (!ok)
-            return false;
+            return nullptr;
     }
-    return !size && lens(desc);
+    return size ? nullptr : lens(desc);
 }
 
 HRESULT STDMETHODCALLTYPE graphics_hook(ID3D12Device *device, const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID iid,
                                         void **out)
 {
     auto hr = create_graphics.call<HRESULT>(device, desc, iid, out);
-    if (SUCCEEDED(hr) && desc && out && *out && lens(*desc))
-        remember(static_cast<IUnknown *>(*out));
+    if (SUCCEEDED(hr) && desc && out && *out)
+        if (auto *matched = lens(*desc))
+            remember(static_cast<IUnknown *>(*out), *matched);
     return hr;
 }
 
 HRESULT STDMETHODCALLTYPE stream_hook(ID3D12Device2 *device, const D3D12_PIPELINE_STATE_STREAM_DESC *desc, REFIID iid, void **out)
 {
     auto hr = create_stream.call<HRESULT>(device, desc, iid, out);
-    if (SUCCEEDED(hr) && desc && out && *out && lens(*desc))
-        remember(static_cast<IUnknown *>(*out));
+    if (SUCCEEDED(hr) && desc && out && *out)
+        if (auto *matched = lens(*desc))
+            remember(static_cast<IUnknown *>(*out), *matched);
     return hr;
+}
+
+bool matched_pipeline(const MatchedPipelines &matched, ID3D12PipelineState *pso)
+{
+    return pso && std::any_of(matched.begin(), matched.end(),
+                              [pso](const auto &entry) { return entry.load(std::memory_order_acquire) == pso; });
 }
 
 void STDMETHODCALLTYPE draw_hook(ID3D12GraphicsCommandList *list, UINT count, UINT instances, UINT first, INT base, UINT start)
 {
-    if (instances == 1 && count && count % 6 == 0 && matched[0].load(std::memory_order_acquire)) {
-        if (auto *pso = bound_pipeline(list)) {
-            for (auto &entry : matched) {
-                if (entry.load(std::memory_order_acquire) == pso) {
-                    if (list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT && postfx::suppress_stock_lens()) {
-                        if (!reported.exchange(true, std::memory_order_relaxed))
-                            swofty::log("[stock-lens] suppressed its first matched indexed draw");
-                        return;
-                    }
-                    break;
-                }
-            }
+    if (instances == 1 && count && count % 6 == 0 &&
+        (matched_water[0].load(std::memory_order_acquire) || matched_dry[0].load(std::memory_order_acquire))) {
+        auto *pso = bound_pipeline(list);
+        if (matched_pipeline(matched_water, pso) && list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT &&
+            postfx::suppress_stock_lens(StockEffect::lens_waterdrops)) {
+            if (!reported_water.exchange(true, std::memory_order_relaxed))
+                swofty::log("[stock-lens] suppressed its first matched indexed draw");
+            return;
+        }
+        if (!first && !base && !start && matched_pipeline(matched_dry, pso) &&
+            list->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT && postfx::suppress_stock_lens(StockEffect::dry_screen_splats)) {
+            if (!reported_dry.exchange(true, std::memory_order_relaxed))
+                swofty::log("[stock-dry-splats] suppressed its first matched indexed draw");
+            return;
         }
     }
     draw.call<void>(list, count, instances, first, base, start);

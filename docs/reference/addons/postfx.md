@@ -496,3 +496,16 @@ The initial recognizer covers the verified Steam 1.0.145 stock lens pipeline and
 views: cockpit, T-cam, offset T-cam, wing and both nose views. Unknown pipelines, unrecognized views,
 menus, photo mode, cutscenes and spectating keep the stock droplets. The game continues updating the
 stock particles while their draw is suppressed.
+
+### Replacing stock dry screen splats
+
+Use `swofty::postfx::replace_stock_effect(addon_id, pass, StockEffect::dry_screen_splats, true)`
+with the same owned final pass, explicit view filter and replacement data contract. The target
+covers the stock dry foliage and dust screen splats. It is independent of waterdrop suppression.
+For example, a pass with `when.views: ["cockpit"]` takes over only in cockpit, while a pass with
+`when.views: ["tcam_offset"]` can take over only in offset T-cam.
+
+One eligible request for the target is enough. Release a request by calling with `false`. A missing
+or stale pass, camera cut or unrecognized draw leaves the stock effect active. The game continues
+simulating the particles. The default and existing waterdrop API keep their original behavior.
+The recognizer covers the verified Steam 1.0.145 pipeline.
