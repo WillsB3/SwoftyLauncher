@@ -1,0 +1,11 @@
+Swofty 3df761690d5d; Steam depot 26566308
+Neutral verification case dry
+
+10:49:46.109 [view] kind=cockpit flags=none valid=1 serial=7
+10:49:56.598 [view] kind=cockpit flags=none valid=1 serial=10
+10:50:17.208 [ownership-test] distance=371 surface=7,7,7,7
+10:50:17.464 [ownership-test] distance=380 surface=7,7,7,7
+10:50:18.335 [ownership-test] distance=391 surface=4,4,12,12
+10:50:23.153 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
+10:50:23.157 [stock-dry-splats] suppressed its first matched indexed draw
+10:50:23.703 [ownership-test] owner=0 phase=run enabled=0 water=0 dry=0

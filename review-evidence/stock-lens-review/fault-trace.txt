@@ -1,0 +1,10 @@
+Swofty 3df761690d5d; Steam depot 26566308
+Neutral verification with a test-only recorder failure
+
+10:52:21.848 [view] kind=cockpit flags=replay valid=1 serial=6
+10:52:59.461 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
+10:52:59.467 [stock-lens] suppressed its first matched indexed draw
+10:52:59.937 [ownership-test] injected recorder failure
+10:53:01.212 [postfx] swofty/postfx.off exists; every pass is off
+10:53:02.203 [postfx] swofty/postfx.off is gone; passes run again
+10:53:02.680 [ownership-test] owner=0 phase=run enabled=0 water=0 dry=0

@@ -1,0 +1,14 @@
+Swofty 3df761690d5d; Steam depot 26566308
+Neutral verification case wet
+
+10:46:01.193 [ownership-test] owner=2 phase=before-failed-init enabled=1 water=0 dry=0
+10:46:01.193 addon owner-2.dll: SwoftyAddonInit returned 0 (FAILED)
+10:46:01.260 [ownership-test] owner=3 phase=before-failed-init enabled=1 water=0 dry=0
+10:46:01.260 addon owner-3.dll: SwoftyAddonInit returned 0 (FAILED)
+10:47:04.690 [view] kind=cockpit flags=replay valid=1 serial=6
+10:47:42.673 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
+10:47:42.679 [stock-lens] suppressed its first matched indexed draw
+10:47:43.235 [ownership-test] owner=1 phase=run enabled=1 water=0 dry=0
+10:47:43.799 [ownership-test] owner=0 phase=run enabled=0 water=0 dry=0
+10:47:44.282 [ownership-test] owner=1 phase=run enabled=0 water=0 dry=0
+10:47:44.828 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
