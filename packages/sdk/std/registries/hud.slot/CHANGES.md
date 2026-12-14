@@ -1,2 +1,0 @@
-1.0: first version (launcher 1.10.21): `name`, `rect` and `anchor`; the slot is a component of the `default` layout, in every session. Its schema file was added with 1.1.
-1.1 (additive, launcher 1.10.99): `sessions`, the session layouts (`race`, `qualifying`, `practice`, `time_trial`, `elimination`) the slot is in; the build adds its component to those layouts instead of `default`, so the HUD editor and the game's HUD place it only in those sessions. Absent, it is in every session as before.

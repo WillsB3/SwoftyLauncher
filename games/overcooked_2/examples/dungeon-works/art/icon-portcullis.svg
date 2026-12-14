@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a4256"/><stop offset="1" stop-color="#1c2030"/></linearGradient><linearGradient id="stone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9aa6ba"/><stop offset="1" stop-color="#5e6a80"/></linearGradient><radialGradient id="torch" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffcf6a" stop-opacity="0.9"/><stop offset="1" stop-color="#ff8a2a" stop-opacity="0"/></radialGradient></defs><rect x="8" y="8" width="240" height="240" rx="40" fill="url(#bg)"/>
-  <rect x="30" y="40" width="36" height="190" rx="6" fill="url(#stone)" stroke="#141822" stroke-width="7"/>
-  <rect x="190" y="40" width="36" height="190" rx="6" fill="url(#stone)" stroke="#141822" stroke-width="7"/>
-  <rect x="24" y="24" width="208" height="34" rx="6" fill="url(#stone)" stroke="#141822" stroke-width="7"/>
-  <g stroke="#141822" stroke-width="9" stroke-linecap="round"><path d="M86 58 L86 190 M114 58 L114 190 M142 58 L142 190 M170 58 L170 190 M72 100 L184 100 M72 150 L184 150"/></g>
-  <g stroke="#8d8699" stroke-width="5" stroke-linecap="round"><path d="M86 58 L86 190 M114 58 L114 190 M142 58 L142 190 M170 58 L170 190 M72 100 L184 100 M72 150 L184 150"/></g>
-  <g fill="#8d8699" stroke="#141822" stroke-width="4" stroke-linejoin="round"><path d="M80 190 L86 210 L92 190 Z M108 190 L114 210 L120 190 Z M136 190 L142 210 L148 190 Z M164 190 L170 210 L176 190 Z"/></g>
-</svg>

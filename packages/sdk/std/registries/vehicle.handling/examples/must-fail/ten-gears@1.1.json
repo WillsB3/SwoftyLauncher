@@ -1,7 +1,0 @@
-{
-  "vehicle.handling": {
-    "ten_gears": {
-      "gearbox": { "ratios": [3.5, 2.8, 2.3, 1.9, 1.6, 1.4, 1.2, 1.1, 1.0, 0.9] }
-    }
-  }
-}

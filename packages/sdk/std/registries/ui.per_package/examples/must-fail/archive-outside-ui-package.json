@@ -1,9 +1,0 @@
-{
-  "ui.per_package": {
-    "f5_1950_ui": {
-      "package": "vmknolle.season-1950/f5_1950",
-      "textures": "ui/f5_1950",
-      "archives": ["2025_asset_groups/environment_package/tracks/monza/monza_common.erp"]
-    }
-  }
-}

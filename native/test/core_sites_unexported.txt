@@ -1,6 +1,0 @@
-# One line per "site_*" name, or live-state table name, that native/src/core resolves by name (swofty::api->resolve) while the generated headers do not export it: the guard that needs it logs "off ... does not resolve". Format: name, tab, reason.
-site_Game_GridRundown_TeamLogoBind	L2 record without an agree row from a second contributor yet (binding.py agree); until then team.logo.resolve leaves the grid rundown cards stock
-site_Game_ChampionshipMode_ParticipantOrder	L2 record without an agree row from a second contributor yet (binding.py agree); until then the humans first guard stays off
-site_Game_TrackInformationSystem_CarCountStore	L2 record without an agree row from a second contributor yet (binding.py agree); until then the track info car count guard stays off
-site_Game_ParameterStudioSystem_VehicleSlotIndex	L2 record without an agree row from a second contributor yet (binding.py agree); until then the parameter studio slot guard stays off
-site_Game_ParameterStudioSystem_VehicleLoopNext	L2 record without an agree row from a second contributor yet (binding.py agree); until then the parameter studio slot guard stays off

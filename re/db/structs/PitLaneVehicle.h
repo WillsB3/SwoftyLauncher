@@ -1,8 +1,0 @@
-// struct: PitLaneVehicle
-// subsystem: live
-// size: ?
-// notes: Per-vehicle pit lane movement record (stand-in name). The pit movement update 0x1434b83e0 sets in_lane in case 10 (0x1434b91e1) and tests it for the lane states 2,3,6,7,14,15 (0x1434b85a0). UDP lap data pit status = 0 when in_lane is 0, else 2 when PitLaneCarState.state == 4, else 1 (0x142cfe2b4-0x142cfe2ed).
-struct PitLaneVehicle {
-    /* 0x0e0 */ int32_t garage_index;                        // L2 decomp:re/decomp/1434b5110.c;decomp:re/decomp/1434d1260.c;xref:0x1434b56bc,0x1434b58bd,0x1434b596a,0x1434d129c garage index, written only by Game_PitLane_AssignGarageIndices 0x1434b5110: 0 at the record's allocation (0x1434b5263), 0x7fffffff (unassigned) into all 27 slots (0x1434b56bc), then 2x+b with the reverse-order flag set or 2x+1-b with it clear (0x1434b58bd; x = team garage slot dword [[e+0x88]+0x28], b = seat byte [e+0x90], flag = byte [[[[mgr+0xb80]+0x1a8]+0x30]+0x60] cached at mgr+0xc29), then 99 for the safety car vehicles (0x1434b596a). A dword in storage; shr and ja/jbe readers treat it unsigned, several compare it signed against 0x17 (0x1434d1307 and 4 more). Game_PitLane_PutVehicleInPitBox: pit box = 99 ? 12 : >> 1 (0x1434d129c), stored unbounded at [PitLaneSystem+0x210+box*4], so never call it for an unassigned vehicle. Steam 1.0.145: AssignGarageIndices 0x1434b7690 450/450 equal, +0xe0 at the same 29 instructions (sigport --witness, re-bindings blind 2026-11-18)
-    /* 0x103 */ uint8_t in_lane;                             // L2 decomp:re/decomp/142cfd6c0.c;decomp:re/decomp/1434b83e0.c;xref:0x142cfe2dc,0x142cfe38c,0x1434b91e1,0x1434b85a0,0x1434b88c7 nonzero while the vehicle is in the pit lane
-};

@@ -1,9 +1,0 @@
-// struct: ActivityDef
-// subsystem: game
-// size: ?
-// notes: a career activity definition (ScheduleComponent's definitions map at +0x378..+0x388, 0x18-byte map slots with the definition pointer at +0x10), passed to Game_CareerActivities_AddActivity. +0x08 u16 id, +0x60 game mode mask (bit 1 Driver Career, bit 2 My Team). Raised by laneS.
-struct ActivityDef {
-    /* 0x008 */ uint16_t id;       // L2 decomp:re/decomp/1412902c0.c;decomp:re/decomp/141265170.c;decomp:re/decomp/141267e30.c;xref:0x141290301,0x14126526a,0x141267ed9 the definition id: the constructor 0x1412902c0 stores it (0x141290301); the career hub's calendar check 0x141265170 looks the definition up in the ScheduleComponent map by it (0x14126526a, skips 0xffff) and the remover 0x141267e30 matches activities by it (0x141267ed9)
-    /* 0x010 */ uint8_t type; // L2 decomp:re/decomp/14126a1a0.c;decomp:re/decomp/140d792a0.c;decomp:re/decomp/141269180.c;decomp:re/decomp/1419a64b0.c;xref:0x14126b810,0x140d79422,0x14126927f the activity type, names at 0x145731eb0 (0x0f NCSContractRenewal, the contract event; 0x10 NSCSSM, the secret meeting); the daily tick looks the contract event up by type 0x0f (0x14126b810), the secret meeting adder by 0x10 (0x14126927f); the Team HQ advance card 0x1419a64b0 switches on it
-    /* 0x012 */ uint16_t duration; // L2 decomp:re/decomp/1412902c0.c;decomp:re/decomp/1412ce190.c;decomp:re/decomp/1407c6380.c;xref:0x141290348,0x1412ce198 the activity's length in days: the definition constructor 0x1412902c0 stores it (0x141290348, after the type at +0x10); the calendar activity's end-day getter 0x1412ce190 (vtable 0x1456d10d0 slot +0x10) answers day + duration - 1 (0x1412ce198), which Career_Collect_ActivitiesByStage 0x1407c6380 compares with the day to keep the activities running on it
-};

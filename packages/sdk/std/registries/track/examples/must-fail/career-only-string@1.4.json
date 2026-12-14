@@ -1,9 +1,0 @@
-{
-  "track": {
-    "bad": {
-      "$comment": "career_only is a boolean",
-      "code": "bad",
-      "career_only": "yes"
-    }
-  }
-}

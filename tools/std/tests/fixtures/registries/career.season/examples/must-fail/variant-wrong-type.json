@@ -1,1 +1,0 @@
-{ "career.season": { "what_if_2023": { "extends": "swofty.progressive/what_if_2017", "teams": [ { "slot": 2, "$delete": true } ], "year": "2023" } } }

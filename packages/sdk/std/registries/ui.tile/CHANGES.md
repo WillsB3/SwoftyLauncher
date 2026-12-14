@@ -1,2 +1,0 @@
-1.0: first version (launcher 1.10.54), experimental: the home, F1 World, career content and car category screens add each record after their stock tiles; a press runs route.
-1.1 (launcher 1.10.109, still experimental): adds the showroom place, a series tile after the Showroom's stock tiles that shows an entrant list's cars under a game setup mode, with its fields description, entrant_list, game_setup_mode and scene.

@@ -1,0 +1,13 @@
+Swofty 41e63b921d9d; F1 25 Steam depot 26566308
+Wet Imola, cockpit replay, neutral requires_data probe
+
+09:55:10.287 [postfx] 2 pass(es) and 0 texture(s) wait for the game's picture
+09:55:12.384 [dry-splat-probe] registration=0
+09:55:12.384 [waterdrop-probe] legacy registration=0
+09:56:18.002 [view] kind=cockpit flags=replay valid=1 serial=6
+09:56:21.382 [stock-lens] suppressed its first matched indexed draw
+09:56:56.766 [dry-splat-probe] replacement data on
+09:56:57.745 [waterdrop-probe] replacement data on
+09:56:58.708 [dry-splat-probe] replacement data off
+09:56:59.674 [waterdrop-probe] replacement data off
+09:56:59.683 [postfx] the passes stopped at frame 6248: the passes are waiting for addon data (view cockpit, flags replay, serial 6)

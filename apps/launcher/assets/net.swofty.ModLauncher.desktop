@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Swofty Launcher
-Comment=Mods and tracks for F1 25
-Exec=swofty-launcher
-Icon=net.swofty.ModLauncher
-Terminal=false
-Categories=Game;
-StartupWMClass=net.swofty.ModLauncher
