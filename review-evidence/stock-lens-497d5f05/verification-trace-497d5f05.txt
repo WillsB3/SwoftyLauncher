@@ -1,0 +1,45 @@
+Swofty source 497d5f05e32a746b049f1308259304305b73e5e0
+F1 25 Steam depot 26566308. Neutral fixtures, no replacement payload.
+Probe status 0 means accepted. Status 5 means denied.
+Wet run uses the exact PR loader. Dry and fault runs use the same source with test-only steering and failure injection.
+
+=== wet ===
+11:26:42.187 [ownership-test] owner=2 phase=before-failed-init enabled=1 water=0 dry=0
+11:26:42.187 addon owner-2.dll: SwoftyAddonInit returned 0 (FAILED)
+11:26:42.239 [ownership-test] owner=3 phase=before-failed-init enabled=1 water=0 dry=0
+11:26:42.239 addon owner-3.dll: SwoftyAddonInit returned 0 (FAILED)
+11:27:47.495 [view] kind=cockpit flags=replay valid=1 serial=6
+11:28:25.468 [ownership-test] owner=2 phase=helper-retry enabled=1 water=5 dry=5
+11:28:25.469 [ownership-test] owner=3 phase=helper-retry enabled=1 water=5 dry=5
+11:28:27.014 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
+11:28:27.020 [stock-lens] suppressed its first matched indexed draw
+11:28:27.585 [ownership-test] owner=1 phase=run enabled=1 water=0 dry=0
+11:28:28.093 [ownership-test] owner=0 phase=run enabled=0 water=0 dry=0
+11:28:28.587 [ownership-test] owner=1 phase=run enabled=0 water=0 dry=0
+11:28:29.079 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
+Stock executable verified; staged loader removed.
+
+=== dry ===
+11:30:12.611 [view] kind=cockpit flags=none valid=1 serial=7
+11:30:22.946 [view] kind=cockpit flags=none valid=1 serial=10
+11:30:43.613 [ownership-test] distance=372 surface=7,7,7,7
+11:30:43.798 [ownership-test] distance=380 surface=7,7,7,7
+11:30:44.620 [ownership-test] distance=390 surface=12,12,4,4
+11:30:49.494 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
+11:30:49.498 [stock-dry-splats] suppressed its first matched indexed draw
+11:30:49.930 [ownership-test] owner=0 phase=run enabled=0 water=0 dry=0
+Stock executable verified; staged loader removed.
+
+=== fault ===
+11:32:47.709 [view] kind=cockpit flags=replay valid=1 serial=6
+11:33:25.252 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
+11:33:25.258 [stock-lens] suppressed its first matched indexed draw
+11:33:25.862 [ownership-test] injected recorder failure
+11:33:27.259 [postfx] swofty/postfx.off exists; every pass is off
+11:33:28.267 [postfx] swofty/postfx.off is gone; passes run again
+11:33:28.719 [ownership-test] owner=0 phase=run enabled=0 water=0 dry=0
+11:33:29.274 [postfx] swofty/postfx.off exists; every pass is off
+11:33:29.346 [ownership-test] owner=0 phase=run enabled=1 water=0 dry=0
+11:33:30.280 [postfx] swofty/postfx.off is gone; passes run again
+Stock executable verified; staged loader removed.
+
