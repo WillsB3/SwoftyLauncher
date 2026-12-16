@@ -74,9 +74,18 @@ void hook_reset(ID3D12GraphicsCommandList *list)
 
 bool watches_depth(ID3D12Resource *resource) { return (pipeline.watched.bits(resource) & W_DEPTH) != 0; }
 bool watches_hudless(ID3D12Resource *resource) { return (pipeline.watched.bits(resource) & W_HUDLESS) != 0; }
-bool wants_scene_draw() { return pipeline.scene_draw_active.load(std::memory_order_relaxed); }
+d3d12::SceneDrawRoute route_scene_draw(ID3D12GraphicsCommandList *list)
+{
+    const auto route = pipeline.scene_draw_route.load(std::memory_order_relaxed);
+    if (route == d3d12::SceneDrawRoute::backbuffer && !pipeline.placement.has_current_backbuffer(list))
+        return d3d12::SceneDrawRoute::disabled;
+    return route;
+}
 
-void on_scene_draw(ID3D12GraphicsCommandList *list, ID3D12Resource *hudless) { pipeline.placement.on_scene_draw(list, hudless); }
+void on_scene_draw(ID3D12GraphicsCommandList *list, d3d12::SceneDrawRoute route, ID3D12Resource *hudless)
+{
+    pipeline.placement.on_scene_draw(list, route, hudless);
+}
 
 void hook_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL single)
 {
@@ -301,12 +310,20 @@ void Pipeline::on_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, vo
     ULONGLONG now = GetTickCount64();
     present_at.store(now, std::memory_order_relaxed);
     if (broken) {
-        scene_draw_active.store(false, std::memory_order_relaxed);
+        scene_draw_route.store(d3d12::SceneDrawRoute::disabled, std::memory_order_relaxed);
         poll_broken_stock_lens(now);
         return;
     }
-    fg_on = !known || !known->queue || !known->fg.empty() || (known->streamline && frame_gen_on(GetTickCount64()));
-    scene_draw_active.store(known && hud::arm_policy::ffx_loader(known->fg) && !config.passes.empty(), std::memory_order_relaxed);
+    const bool generating = !known || !known->queue || !known->fg.empty() || (known->streamline && frame_gen_on(now));
+    fg_on = generating;
+    auto route = d3d12::SceneDrawRoute::disabled;
+    if (known && !config.passes.empty()) {
+        if (hud::arm_policy::ffx_loader(known->fg))
+            route = d3d12::SceneDrawRoute::hudless;
+        else if (!generating)
+            route = d3d12::SceneDrawRoute::backbuffer;
+    }
+    scene_draw_route.store(route, std::memory_order_relaxed);
     std::string by = own_frames_by(known, caller);
     bool generated = !by.empty();
     report.stats.generated += generated;
@@ -447,7 +464,7 @@ void Pipeline::setup()
             (projection_requested || writer_trace) && runtime::running_build() == runtime::build_proof::Build::steam_1_0_145;
         const uintptr_t scene = config.passes.empty() ? 0 : swofty::api->resolve("site_Render_PostFxSceneDrawReturn");
         if (scene || depth) {
-            const auto probe = d3d12::SceneDrawProbe{scene, watches_hudless, wants_scene_draw, on_scene_draw};
+            const auto probe = d3d12::SceneDrawProbe{scene, watches_hudless, route_scene_draw, on_scene_draw};
             const bool armed = d3d12::arm_graphics_draw_probes(depth ? watches_depth : nullptr, probe);
             if (scene)
                 swofty::log("[postfx] scene draw binding %s", armed ? "armed" : "unavailable");

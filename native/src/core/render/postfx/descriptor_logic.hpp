@@ -29,7 +29,7 @@ template <class L, class R, class S> struct SideMark {
     std::atomic<L *> list{nullptr};
     std::atomic<R *> depth{nullptr}, bound{nullptr};
     std::atomic<S> depth_state{};
-    std::atomic<bool> ui{false}, marked{false};
+    std::atomic<bool> ui{false}, marked{false}, back_current{false};
 };
 
 // The lists' side marks. A list keeps its entry once it has one; a list that finds no room makes the

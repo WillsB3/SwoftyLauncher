@@ -67,6 +67,7 @@ void ListPlacement::unmark(ID3D12GraphicsCommandList *list)
     if (Side *s = side_marks.find(list, false)) {
         s->depth.store(nullptr, std::memory_order_relaxed);
         s->bound.store(nullptr, std::memory_order_relaxed);
+        s->back_current.store(false, std::memory_order_relaxed);
         s->ui.store(false, std::memory_order_relaxed);
         s->marked.store(false, std::memory_order_relaxed);
     }
@@ -80,18 +81,33 @@ void ListPlacement::on_create_rtv(ID3D12Resource *res, D3D12_CPU_DESCRIPTOR_HAND
 // The picture and the HUD draw into the back buffer as the first render target.
 void ListPlacement::on_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL)
 {
-    if (!n || !rtvs)
-        return;
-    ID3D12Resource *res = back_views.bound(rtvs[0].ptr);
-    if (!res)
-        return;
-    if (Side *s = side_marks.find(list, true)) {
-        s->bound.store(res, std::memory_order_relaxed);
-    } else {
+    ID3D12Resource *res = n && rtvs ? back_views.bound(rtvs[0].ptr) : nullptr;
+    if (Side *s = side_marks.find(list, res != nullptr)) {
+        if (res)
+            s->bound.store(res, std::memory_order_relaxed);
+        s->back_current.store(res != nullptr, std::memory_order_relaxed);
+    } else if (res || side_marks.full()) {
         // A command list still needs its backbuffer binding when the side table runs out of keys.
         std::lock_guard<std::recursive_mutex> g(pipeline.lock);
-        marks[list].bound_back = res;
+        if (res) {
+            auto &mark = marks[list];
+            mark.bound_back = res;
+            mark.back_current = true;
+        } else if (auto it = marks.find(list); it != marks.end()) {
+            it->second.back_current = false;
+        }
     }
+}
+
+bool ListPlacement::has_current_backbuffer(ID3D12GraphicsCommandList *list)
+{
+    if (Side *s = side_marks.find(list, false))
+        return s->back_current.load(std::memory_order_relaxed);
+    if (!side_marks.full())
+        return false;
+    std::lock_guard<std::recursive_mutex> g(pipeline.lock);
+    auto it = marks.find(list);
+    return it != marks.end() && it->second.back_current;
 }
 
 ID3D12Resource *ListPlacement::bound_back(ID3D12GraphicsCommandList *list, const Mark *mark)
@@ -326,31 +342,33 @@ bool ListPlacement::on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3
     return false;
 }
 
-// A list reset before it was submitted throws its commands away, the core's passes with them: their
-// slot is free again and the frame's back buffer still waits for them.
-void ListPlacement::on_scene_draw(ID3D12GraphicsCommandList *list, ID3D12Resource *hudless)
+void ListPlacement::on_scene_draw(ID3D12GraphicsCommandList *list, d3d12::SceneDrawRoute route, ID3D12Resource *hudless)
 {
     if (list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT)
         return;
     std::lock_guard<std::recursive_mutex> g(pipeline.lock);
-    if (pipeline.broken || pipeline.killed_now() || pipeline.config.passes.empty())
+    if (pipeline.broken || pipeline.killed_now() || pipeline.config.passes.empty() ||
+        route != pipeline.scene_draw_route.load(std::memory_order_relaxed))
         return;
 
     auto it = marks.find(list);
     Mark *m = absorb(list, it == marks.end() ? nullptr : &it->second);
     auto *back = bound_back(list, m);
     if (!back || back == hudless ||
-        (m && (m->slot >= 0 || m->multiple_hudless ||
-               (m->target && (m->target != back || m->state != D3D12_RESOURCE_STATE_RENDER_TARGET)) ||
-               (m->hudless && (m->hudless != hudless || !m->hudless_state_whole ||
-                               m->hudless_state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)))))
+        (m && (m->slot >= 0 || (m->target && (m->target != back || m->state != D3D12_RESOURCE_STATE_RENDER_TARGET)))))
         return;
-
-    const auto target = hudless->GetDesc(), colour = back->GetDesc();
-    if (target.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || target.MipLevels != 1 || target.DepthOrArraySize != 1 ||
-        target.SampleDesc.Count != 1 || target.Width != colour.Width || target.Height != colour.Height ||
-        target.Format != colour.Format)
+    if (route == d3d12::SceneDrawRoute::backbuffer && !has_current_backbuffer(list))
         return;
+    if (hudless) {
+        if (m && (m->multiple_hudless || (m->hudless && (m->hudless != hudless || !m->hudless_state_whole ||
+                                                         m->hudless_state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS))))
+            return;
+        const auto target = hudless->GetDesc(), colour = back->GetDesc();
+        if (target.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || target.MipLevels != 1 || target.DepthOrArraySize != 1 ||
+            target.SampleDesc.Count != 1 || target.Width != colour.Width || target.Height != colour.Height ||
+            target.Format != colour.Format)
+            return;
+    }
 
     auto &use = back_use(back);
     if (!use.place.split_step(pipeline.frame_count))
@@ -382,6 +400,7 @@ void ListPlacement::on_scene_draw(ID3D12GraphicsCommandList *list, ID3D12Resourc
     ++pipeline.report.stats.in_list;
 }
 
+// Reset discards the unsubmitted passes, freeing their slot and leaving the picture pending.
 void ListPlacement::on_reset(ID3D12GraphicsCommandList *list)
 {
     std::lock_guard<std::recursive_mutex> g(pipeline.lock);

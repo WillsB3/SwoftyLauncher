@@ -1,5 +1,6 @@
 #pragma once
 #include "core/hud/hardware_settings.hpp"
+#include "core/render/d3d12/depth_writer_probe.hpp"
 #include "core/render/d3d12_hooks.hpp"
 #include "core/render/postfx/capture.hpp"
 #include "core/render/postfx/depth_copy.hpp"
@@ -47,7 +48,7 @@ public:
     bool killed = false, broken = false;
     std::wstring off_file, trace_file, swofty_root_dir;
     std::atomic<bool> fg_on{true};
-    std::atomic<bool> scene_draw_active{false};
+    std::atomic<d3d12::SceneDrawRoute> scene_draw_route{d3d12::SceneDrawRoute::disabled};
     ULONGLONG started = 0, last_check = 0, live_at = 0, frame_at = 0;
     std::atomic<ULONGLONG> present_at{0};
     FrameClock frame_clock;

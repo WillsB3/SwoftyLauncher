@@ -793,14 +793,16 @@ ID3D12Resource *bound_scene_uav(ID3D12GraphicsCommandList *list)
             match = entry->second;
         }
     }
-    if (!match)
-        return nullptr;
-    // A HUD-less UAV alone does not identify the scene draw. The binding
-    // resolves the return address of the engine call that records this draw.
+    return match;
+}
+
+bool is_scene_draw()
+{
+    // The binding identifies the engine call that records the scene, independently of its outputs.
     void *frames[16]{};
     const auto count = RtlCaptureStackBackTrace(0, 16, frames, nullptr);
     const auto site = reinterpret_cast<void *>(scene_probe.return_site);
-    return std::find(frames, frames + count, site) != frames + count ? match : nullptr;
+    return std::find(frames, frames + count, site) != frames + count;
 }
 
 void STDMETHODCALLTYPE draw(ID3D12GraphicsCommandList *list, UINT v, UINT n, UINT first, UINT base)
@@ -808,10 +810,12 @@ void STDMETHODCALLTYPE draw(ID3D12GraphicsCommandList *list, UINT v, UINT n, UIN
     DEPTH_PROFILE("direct draw dispatch");
     if (v && n)
         record_draw(list);
-    auto *scene = scene_enabled && v == 3 && n == 1 && scene_probe.active() ? bound_scene_uav(list) : nullptr;
+    const auto route = scene_enabled && v == 3 && n == 1 ? scene_probe.route(list) : SceneDrawRoute::disabled;
+    auto *hudless = route == SceneDrawRoute::hudless ? bound_scene_uav(list) : nullptr;
+    const bool scene = (route == SceneDrawRoute::backbuffer || hudless) && is_scene_draw();
     call_original<void>(hooks.draw, list, v, n, first, base);
     if (scene)
-        scene_probe.recorded(list, scene);
+        scene_probe.recorded(list, route, hudless);
 }
 
 void STDMETHODCALLTYPE indexed(ID3D12GraphicsCommandList *list, UINT indices, UINT n, UINT first, INT base, UINT start)
