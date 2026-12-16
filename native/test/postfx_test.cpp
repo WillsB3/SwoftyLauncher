@@ -706,6 +706,12 @@ int main()
     CHECK(!presents_gone(20500, 20000, 10000) && presents_gone(21000, 20000, 10000));
     CHECK(!presents_gone(9000, 0, 10000) && !presents_gone(5000, 20000, 10000));
 
+    CHECK(scene_image_input(true, false, false) == SceneImageInput::backbuffer);
+    CHECK(scene_image_input(true, true, true) == SceneImageInput::with_uav);
+    CHECK(scene_image_input(true, true, false) == SceneImageInput::unverified);
+    CHECK(scene_image_input(false, false, false) == SceneImageInput::unverified);
+    CHECK(scene_image_input(false, true, true) == SceneImageInput::unverified);
+
     CHECK(presents_own_frames("libxess_fg.dll") && presents_own_frames("LibXeSS_FG.DLL"));
     CHECK(presents_own_frames("libxess_fg.dll (calls Present)") && presents_own_frames("C:\\game\\libxess_fg.dll"));
     CHECK(!presents_own_frames("") && !presents_own_frames("amd_fidelityfx_dx12.dll") && !presents_own_frames("sl.dlss_g.dll") &&

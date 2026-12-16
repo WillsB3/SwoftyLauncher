@@ -357,7 +357,7 @@ void ListPlacement::on_scene_draw(ID3D12GraphicsCommandList *list, d3d12::SceneD
     if (!back || back == hudless ||
         (m && (m->slot >= 0 || (m->target && (m->target != back || m->state != D3D12_RESOURCE_STATE_RENDER_TARGET)))))
         return;
-    if (route == d3d12::SceneDrawRoute::backbuffer && !has_current_backbuffer(list))
+    if (!has_current_backbuffer(list))
         return;
     if (hudless) {
         if (m && (m->multiple_hudless || (m->hudless && (m->hudless != hudless || !m->hudless_state_whole ||
@@ -378,8 +378,8 @@ void ListPlacement::on_scene_draw(ID3D12GraphicsCommandList *list, d3d12::SceneD
         return;
     }
 
-    // The identified scene shader just wrote this full UAV. The opening
-    // transition can have been recorded into a different graphics list.
+    // When this draw also produced a HUD-less UAV, its opening transition
+    // may have been recorded into a different graphics list.
     PassRecorder::Where where{list,
                               true,
                               back,

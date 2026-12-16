@@ -317,11 +317,13 @@ void Pipeline::on_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, vo
     const bool generating = !known || !known->queue || !known->fg.empty() || (known->streamline && frame_gen_on(now));
     fg_on = generating;
     auto route = d3d12::SceneDrawRoute::disabled;
-    if (known && !config.passes.empty()) {
-        if (hud::arm_policy::ffx_loader(known->fg))
-            route = d3d12::SceneDrawRoute::hudless;
-        else if (!generating)
+    if (!config.passes.empty()) {
+        const auto input =
+            postfx::scene_image_input(known && known->queue, generating, known && hud::arm_policy::ffx_loader(known->fg));
+        if (input == postfx::SceneImageInput::backbuffer)
             route = d3d12::SceneDrawRoute::backbuffer;
+        if (input == postfx::SceneImageInput::with_uav)
+            route = d3d12::SceneDrawRoute::backbuffer_and_uav;
     }
     scene_draw_route.store(route, std::memory_order_relaxed);
     std::string by = own_frames_by(known, caller);

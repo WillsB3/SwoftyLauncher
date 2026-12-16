@@ -811,11 +811,13 @@ void STDMETHODCALLTYPE draw(ID3D12GraphicsCommandList *list, UINT v, UINT n, UIN
     if (v && n)
         record_draw(list);
     const auto route = scene_enabled && v == 3 && n == 1 ? scene_probe.route(list) : SceneDrawRoute::disabled;
-    auto *hudless = route == SceneDrawRoute::hudless ? bound_scene_uav(list) : nullptr;
-    const bool scene = (route == SceneDrawRoute::backbuffer || hudless) && is_scene_draw();
+    ID3D12Resource *extra_output = nullptr;
+    if (route == SceneDrawRoute::backbuffer_and_uav)
+        extra_output = bound_scene_uav(list);
+    const bool scene = (route == SceneDrawRoute::backbuffer || extra_output) && is_scene_draw();
     call_original<void>(hooks.draw, list, v, n, first, base);
     if (scene)
-        scene_probe.recorded(list, route, hudless);
+        scene_probe.recorded(list, route, extra_output);
 }
 
 void STDMETHODCALLTYPE indexed(ID3D12GraphicsCommandList *list, UINT indices, UINT n, UINT first, INT base, UINT start)
