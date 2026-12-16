@@ -140,9 +140,55 @@ bool profile_hooks = false;
 std::atomic<bool> scene_enabled = false;
 SceneDrawProbe scene_probe;
 struct SceneViewBindings {
+    using Views = std::map<SIZE_T, ID3D12Resource *>;
     std::mutex lock;
-    std::map<SIZE_T, ID3D12Resource *> views;
+    Views views;
     std::unordered_map<ID3D12RootSignature *, std::vector<TableSlot>> roots;
+
+    // Most D3D12 descriptor writes never touch a HUD-less view. The page
+    // counts let those writes skip the sparse map and its lock. Hash
+    // collisions only make a write take the checked path.
+    static constexpr SIZE_T page_shift = 8;
+    static constexpr unsigned bucket_bits = 13;
+    std::array<std::atomic<unsigned>, 1 << bucket_bits> page_counts{};
+
+    static size_t bucket(SIZE_T page) { return size_t((uint64_t(page) * 0x9e3779b97f4a7c15ull) >> (64 - bucket_bits)); }
+
+    bool may_touch(SIZE_T address, SIZE_T bytes) const
+    {
+        const SIZE_T first = address >> page_shift;
+        const SIZE_T last = (address + bytes - 1) >> page_shift;
+        if (last < first || last - first > 64)
+            return true;
+        for (SIZE_T page = first; page <= last; ++page)
+            if (page_counts[bucket(page)].load(std::memory_order_acquire))
+                return true;
+        return false;
+    }
+
+    Views::iterator erase(Views::iterator it)
+    {
+        const size_t index = bucket(it->first >> page_shift);
+        auto next = views.erase(it);
+        page_counts[index].fetch_sub(1, std::memory_order_release);
+        return next;
+    }
+
+    void set(SIZE_T address, ID3D12Resource *resource)
+    {
+        const auto it = views.find(address);
+        if (!resource) {
+            if (it != views.end())
+                erase(it);
+            return;
+        }
+        if (it != views.end()) {
+            it->second = resource;
+            return;
+        }
+        page_counts[bucket(address >> page_shift)].fetch_add(1, std::memory_order_release);
+        views.emplace(address, resource);
+    }
 };
 
 SceneViewBindings &scene_bindings()
@@ -252,7 +298,9 @@ public:
                 auto &bindings = scene_bindings();
                 std::lock_guard lock(bindings.lock);
                 const auto end = heap_->begin + SIZE_T(heap_->count) * heap_->stride;
-                bindings.views.erase(bindings.views.lower_bound(heap_->begin), bindings.views.lower_bound(end));
+                auto it = bindings.views.lower_bound(heap_->begin);
+                while (it != bindings.views.end() && it->first < end)
+                    it = bindings.erase(it);
             }
             delete this;
         }
@@ -329,12 +377,10 @@ void set_scene_view(SIZE_T handle, ID3D12Resource *resource = nullptr)
     if (!scene_enabled)
         return;
     auto &bindings = scene_bindings();
+    if (!resource && !bindings.may_touch(handle, 1))
+        return;
     std::lock_guard lock(bindings.lock);
-    auto &scene_views = bindings.views;
-    if (resource)
-        scene_views[handle] = resource;
-    else
-        scene_views.erase(handle);
+    bindings.set(handle, resource);
 }
 
 void copy_scene_views(SIZE_T dst, SIZE_T src, UINT count, UINT stride)
@@ -342,17 +388,17 @@ void copy_scene_views(SIZE_T dst, SIZE_T src, UINT count, UINT stride)
     if (!scene_enabled || !count || !stride || dst == src)
         return;
     auto &bindings = scene_bindings();
+    const SIZE_T bytes = SIZE_T(count) * stride;
+    if (!bindings.may_touch(src, bytes) && !bindings.may_touch(dst, bytes))
+        return;
+
     std::lock_guard lock(bindings.lock);
     auto &scene_views = bindings.views;
     if (count == 1) {
         const auto view = scene_views.find(src);
-        if (view != scene_views.end())
-            scene_views[dst] = view->second;
-        else
-            scene_views.erase(dst);
+        bindings.set(dst, view != scene_views.end() ? view->second : nullptr);
         return;
     }
-    const SIZE_T bytes = SIZE_T(count) * stride;
     thread_local std::vector<std::pair<SIZE_T, ID3D12Resource *>> copies;
     copies.clear();
     for (auto it = scene_views.lower_bound(src); it != scene_views.end() && it->first - src < bytes; ++it)
@@ -360,11 +406,11 @@ void copy_scene_views(SIZE_T dst, SIZE_T src, UINT count, UINT stride)
             copies.emplace_back(it->first - src, it->second);
     for (auto it = scene_views.lower_bound(dst); it != scene_views.end() && it->first - dst < bytes;)
         if ((it->first - dst) % stride == 0)
-            it = scene_views.erase(it);
+            it = bindings.erase(it);
         else
             ++it;
     for (const auto &[offset, resource] : copies)
-        scene_views.emplace(dst + offset, resource);
+        bindings.set(dst + offset, resource);
 }
 
 void STDMETHODCALLTYPE create_cbv(ID3D12Device *device, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc,
