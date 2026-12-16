@@ -147,8 +147,9 @@ struct SceneViewBindings {
 
 SceneViewBindings &scene_bindings()
 {
-    static SceneViewBindings bindings;
-    return bindings;
+    // Descriptor heaps may release their metadata after core teardown begins.
+    static auto *bindings = new SceneViewBindings;
+    return *bindings;
 }
 
 #define DEPTH_PROFILE(name)                                                                                                      \
@@ -182,19 +183,20 @@ template <class Ret, class... Args> Ret call_original(safetyhook::InlineHook &ho
 using CbvSlot = std::atomic<D3D12_GPU_VIRTUAL_ADDRESS>;
 
 struct CbvHeap {
-    CbvHeap(SIZE_T begin, UINT stride, UINT count)
-        : begin(begin), stride(stride), count(count), slots(std::make_unique<CbvSlot[]>(count))
+    CbvHeap(SIZE_T begin, UINT stride, UINT count, bool depth, bool scene)
+        : begin(begin), stride(stride), count(count), scene(scene), slots(depth ? std::make_unique<CbvSlot[]>(count) : nullptr)
     {
     }
 
     const SIZE_T begin;
     const UINT stride, count;
+    const bool scene;
     const std::unique_ptr<CbvSlot[]> slots;
     std::atomic<bool> alive = true;
 
     CbvSlot *lookup(SIZE_T at, UINT length) const
     {
-        if (at < begin || !alive.load(std::memory_order_acquire))
+        if (!slots || at < begin || !alive.load(std::memory_order_acquire))
             return nullptr;
         const SIZE_T offset = at - begin;
         const SIZE_T index = offset / stride;
@@ -239,12 +241,18 @@ public:
         const ULONG references = --references_;
         if (!references) {
             heap_->alive.store(false, std::memory_order_release);
-            auto &directory = cbv_directory();
-            {
+            if (heap_->slots) {
+                auto &directory = cbv_directory();
                 std::unique_lock lock(directory.mutex);
                 const auto it = directory.heaps.find(heap_->begin);
                 if (it != directory.heaps.end() && it->second == heap_)
                     directory.heaps.erase(it);
+            }
+            if (heap_->scene) {
+                auto &bindings = scene_bindings();
+                std::lock_guard lock(bindings.lock);
+                const auto end = heap_->begin + SIZE_T(heap_->count) * heap_->stride;
+                bindings.views.erase(bindings.views.lower_bound(heap_->begin), bindings.views.lower_bound(end));
             }
             delete this;
         }
@@ -284,7 +292,8 @@ private:
 HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPTOR_HEAP_DESC *desc, REFIID iid, void **out)
 {
     const HRESULT result = call_original<HRESULT>(hooks.heap, device, desc, &iid, out);
-    if (!enabled || FAILED(result) || !out || !*out || !desc || desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+    if ((!enabled && !scene_enabled) || FAILED(result) || !out || !*out || !desc ||
+        desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
         return result;
 
     ID3D12DescriptorHeap *heap = nullptr;
@@ -294,10 +303,10 @@ HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPT
     const SIZE_T begin = heap->GetCPUDescriptorHandleForHeapStart().ptr;
     const UINT stride = device->GetDescriptorHandleIncrementSize(desc->Type);
     if (begin && stride && desc->NumDescriptors) {
-        auto metadata = std::make_shared<CbvHeap>(begin, stride, desc->NumDescriptors);
+        auto metadata = std::make_shared<CbvHeap>(begin, stride, desc->NumDescriptors, enabled, scene_enabled);
         auto *lifetime = new CbvHeapLifetime(metadata);
         constexpr GUID key = {0x8310856e, 0x42fe, 0x4d21, {0x92, 0xf9, 0xb5, 0x28, 0x2b, 0xc2, 0x61, 0x83}};
-        if (SUCCEEDED(heap->SetPrivateDataInterface(key, lifetime))) {
+        if (SUCCEEDED(heap->SetPrivateDataInterface(key, lifetime)) && metadata->slots) {
             auto &directory = cbv_directory();
             std::unique_lock lock(directory.mutex);
             directory.heaps.insert_or_assign(begin, std::move(metadata));
@@ -1040,7 +1049,8 @@ static bool install_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene
     if (ok) {
         auto **d = *reinterpret_cast<void ***>(device);
         auto **l = *reinterpret_cast<void ***>(list);
-        ok = install(hooks.srv, d[18], reinterpret_cast<void *>(&create_srv), "draw probe CreateShaderResourceView") &&
+        ok = install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "draw probe CreateDescriptorHeap") &&
+             install(hooks.srv, d[18], reinterpret_cast<void *>(&create_srv), "draw probe CreateShaderResourceView") &&
              install(hooks.uav, d[19], reinterpret_cast<void *>(&create_uav), "draw probe CreateUnorderedAccessView") &&
              install(hooks.cbv, d[17], reinterpret_cast<void *>(&create_cbv), "draw probe CreateConstantBufferView") &&
              install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "draw probe CopyDescriptors") &&
@@ -1049,8 +1059,7 @@ static bool install_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene
              install(hooks.draw, l[12], reinterpret_cast<void *>(&draw), "draw probe DrawInstanced");
         if (ok && filter) {
             auto **r = *reinterpret_cast<void ***>(buffer);
-            ok = install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "depth writer CreateDescriptorHeap") &&
-                 install(hooks.dsv, d[21], reinterpret_cast<void *>(&create_dsv), "depth writer CreateDepthStencilView") &&
+            ok = install(hooks.dsv, d[21], reinterpret_cast<void *>(&create_dsv), "depth writer CreateDepthStencilView") &&
                  install(hooks.pso, d[10], reinterpret_cast<void *>(&create_pso), "depth writer CreateGraphicsPipelineState") &&
                  install(hooks.map, r[8], reinterpret_cast<void *>(&map), "depth writer Map") &&
                  install(hooks.unmap, r[9], reinterpret_cast<void *>(&unmap), "depth writer Unmap") &&

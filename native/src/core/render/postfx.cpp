@@ -301,6 +301,7 @@ void Pipeline::on_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, vo
     ULONGLONG now = GetTickCount64();
     present_at.store(now, std::memory_order_relaxed);
     if (broken) {
+        scene_draw_active.store(false, std::memory_order_relaxed);
         poll_broken_stock_lens(now);
         return;
     }
