@@ -73,6 +73,10 @@ void hook_reset(ID3D12GraphicsCommandList *list)
 }
 
 bool watches_depth(ID3D12Resource *resource) { return (pipeline.watched.bits(resource) & W_DEPTH) != 0; }
+bool watches_hudless(ID3D12Resource *resource) { return (pipeline.watched.bits(resource) & W_HUDLESS) != 0; }
+bool wants_scene_draw() { return pipeline.scene_draw_active.load(std::memory_order_relaxed); }
+
+void on_scene_draw(ID3D12GraphicsCommandList *list, ID3D12Resource *hudless) { pipeline.placement.on_scene_draw(list, hudless); }
 
 void hook_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL single)
 {
@@ -301,6 +305,7 @@ void Pipeline::on_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, vo
         return;
     }
     fg_on = !known || !known->queue || !known->fg.empty() || (known->streamline && frame_gen_on(GetTickCount64()));
+    scene_draw_active.store(known && hud::arm_policy::ffx_loader(known->fg) && !config.passes.empty(), std::memory_order_relaxed);
     std::string by = own_frames_by(known, caller);
     bool generated = !by.empty();
     report.stats.generated += generated;
@@ -436,10 +441,19 @@ void Pipeline::setup()
     const bool projection_requested =
         std::any_of(config.passes.begin(), config.passes.end(), [](const RenderPass &p) { return p.depth_projection && !p.off; });
     const bool writer_trace = GetEnvironmentVariableA("SWOFTY_DEPTH_WRITER_TRACE", v, sizeof v) && std::strcmp(v, "1") == 0;
-    if (placement.state_armed && (projection_requested || writer_trace) &&
-        runtime::running_build() == runtime::build_proof::Build::steam_1_0_145)
-        swofty::log("[depth-writer] F1 25 Steam probe %s",
-                    d3d12::arm_depth_writer_probe(watches_depth) ? "armed" : "unavailable");
+    if (placement.state_armed) {
+        const bool depth =
+            (projection_requested || writer_trace) && runtime::running_build() == runtime::build_proof::Build::steam_1_0_145;
+        const uintptr_t scene = config.passes.empty() ? 0 : swofty::api->resolve("site_Render_PostFxSceneDrawReturn");
+        if (scene || depth) {
+            const auto probe = d3d12::SceneDrawProbe{scene, watches_hudless, wants_scene_draw, on_scene_draw};
+            const bool armed = d3d12::arm_graphics_draw_probes(depth ? watches_depth : nullptr, probe);
+            if (scene)
+                swofty::log("[postfx] scene draw binding %s", armed ? "armed" : "unavailable");
+            if (depth)
+                swofty::log("[depth-writer] F1 25 Steam probe %s", armed ? "armed" : "unavailable");
+        }
+    }
     if (!d3d12::arm_swapchain())
         swofty::log("[postfx] the swapchain hooks did not arm; toggle keys, live settings and traces are off");
     swofty::log("[postfx] %zu pass(es) and %zu texture(s) wait for the game's picture%s%s", config.passes.size(),

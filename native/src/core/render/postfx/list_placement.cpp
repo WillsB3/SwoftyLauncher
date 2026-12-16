@@ -328,6 +328,60 @@ bool ListPlacement::on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3
 
 // A list reset before it was submitted throws its commands away, the core's passes with them: their
 // slot is free again and the frame's back buffer still waits for them.
+void ListPlacement::on_scene_draw(ID3D12GraphicsCommandList *list, ID3D12Resource *hudless)
+{
+    if (list->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT)
+        return;
+    std::lock_guard<std::recursive_mutex> g(pipeline.lock);
+    if (pipeline.broken || pipeline.killed_now() || pipeline.config.passes.empty())
+        return;
+
+    auto it = marks.find(list);
+    Mark *m = absorb(list, it == marks.end() ? nullptr : &it->second);
+    auto *back = bound_back(list, m);
+    if (!back || back == hudless ||
+        (m && (m->slot >= 0 || m->multiple_hudless ||
+               (m->target && (m->target != back || m->state != D3D12_RESOURCE_STATE_RENDER_TARGET)) ||
+               (m->hudless && (m->hudless != hudless || !m->hudless_state_whole ||
+                               m->hudless_state != D3D12_RESOURCE_STATE_UNORDERED_ACCESS)))))
+        return;
+
+    const auto target = hudless->GetDesc(), colour = back->GetDesc();
+    if (target.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || target.MipLevels != 1 || target.DepthOrArraySize != 1 ||
+        target.SampleDesc.Count != 1 || target.Width != colour.Width || target.Height != colour.Height ||
+        target.Format != colour.Format)
+        return;
+
+    auto &use = back_use(back);
+    if (!use.place.split_step(pipeline.frame_count))
+        return;
+    if (!pipeline.gpu.device && !pipeline.recorder.init(back)) {
+        pipeline.broken = true;
+        return;
+    }
+
+    // The identified scene shader just wrote this full UAV. The opening
+    // transition can have been recorded into a different graphics list.
+    PassRecorder::Where where{list,
+                              true,
+                              back,
+                              D3D12_RESOURCE_STATE_RENDER_TARGET,
+                              hudless,
+                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                              m && m->depth ? m->depth : use.depth,
+                              m && m->depth ? m->depth_state : use.depth_state,
+                              "native scene draw"};
+    const int slot = pipeline.recorder.pick_slot();
+    if (slot < 0 || !pipeline.recorder.record(where, slot))
+        return;
+    use.place.place(pipeline.frame_count);
+    auto &mark = m ? *m : mark_of(list);
+    mark.slot = slot;
+    mark.ran_back = back;
+    mark.scene_back = back;
+    ++pipeline.report.stats.in_list;
+}
+
 void ListPlacement::on_reset(ID3D12GraphicsCommandList *list)
 {
     std::lock_guard<std::recursive_mutex> g(pipeline.lock);

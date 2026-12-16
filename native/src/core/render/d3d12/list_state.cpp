@@ -252,6 +252,7 @@ bool list_state(ID3D12GraphicsCommandList *list, ListState &out)
     out.compute_root = s->compute_root;
     out.args = s->args;
     out.graphics_root = s->graphics_root;
+    out.live_graphics_tables = s->live_graphics_tables;
     out.tables = s->tables;
     memcpy(out.table, s->table, size_t(s->tables) * 8);
     for (UINT i = 0; i < s->args; i++) {

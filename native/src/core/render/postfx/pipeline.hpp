@@ -47,6 +47,7 @@ public:
     bool killed = false, broken = false;
     std::wstring off_file, trace_file, swofty_root_dir;
     std::atomic<bool> fg_on{true};
+    std::atomic<bool> scene_draw_active{false};
     ULONGLONG started = 0, last_check = 0, live_at = 0, frame_at = 0;
     std::atomic<ULONGLONG> present_at{0};
     FrameClock frame_clock;
