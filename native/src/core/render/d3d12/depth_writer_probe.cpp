@@ -175,7 +175,7 @@ std::unordered_map<ID3D12Resource *, DepthGeneration> copies;
 // game's parallel D3D12 calls without a per-method lock.
 template <class Ret, class... Args> Ret call_original(safetyhook::InlineHook &hook, Args... args)
 {
-    if (enabled.load(std::memory_order_acquire))
+    if (enabled.load(std::memory_order_acquire) || scene_enabled.load(std::memory_order_acquire))
         return hook.unsafe_call<Ret>(args...);
     return hook.call<Ret>(args...);
 }
