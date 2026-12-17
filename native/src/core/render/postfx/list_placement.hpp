@@ -33,6 +33,7 @@ public:
         ID3D12Resource *bound_back = nullptr, *scene_back = nullptr;
         ID3D12Resource *bound_scene = nullptr;
         unsigned scene_target_serial = 0;
+        uint64_t back_lifetime = 0;
         bool target_whole = false, first_back_in_rt = false, multiple_back = false, unsafe_hudless = false;
         bool hudless_closes_first = false, hudless_state_whole = false, multiple_hudless = false, back_current = false;
         std::vector<D3D12_RESOURCE_BARRIER> seen;
@@ -79,6 +80,8 @@ public:
     void on_create_rtv(ID3D12Resource *res, D3D12_CPU_DESCRIPTOR_HANDLE at);
     void on_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL);
     bool has_current_backbuffer(ID3D12GraphicsCommandList *list);
+    void invalidate_rtv_range(SIZE_T at, UINT stride, UINT count) { back_views.invalidate(at, stride, count); }
+    bool validate_rtvs = false;
     void on_scene_draw(ID3D12GraphicsCommandList *list);
     bool on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_BARRIER *barriers);
     void on_reset(ID3D12GraphicsCommandList *list);
@@ -99,6 +102,7 @@ private:
     Mark *absorb(ID3D12GraphicsCommandList *list, Mark *m);
     ID3D12Resource *bound_back(ID3D12GraphicsCommandList *list, const Mark *mark);
     unsigned target_serial(ID3D12GraphicsCommandList *list);
+    bool live_bound_back(ID3D12GraphicsCommandList *list, const Mark *mark, ID3D12Resource *back);
     static bool back_in_rt(const Mark *mark, const ID3D12Resource *back);
     bool later_closes_picture(const SubmittedPicture &picture, UINT count, ID3D12CommandList *const *lists) const;
     bool record_scene(ID3D12GraphicsCommandList *list, Mark &mark, ID3D12Resource *back, ID3D12Resource *hudless);

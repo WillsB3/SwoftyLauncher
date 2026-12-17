@@ -78,6 +78,7 @@ void ListPlacement::unmark(ID3D12GraphicsCommandList *list)
         s->depth.store(nullptr, std::memory_order_relaxed);
         s->bound.store(nullptr, std::memory_order_relaxed);
         s->back_current.store(false, std::memory_order_relaxed);
+        s->back_lifetime.store(0, std::memory_order_relaxed);
         s->ui.store(false, std::memory_order_relaxed);
         s->marked.store(false, std::memory_order_relaxed);
     }
@@ -91,12 +92,14 @@ void ListPlacement::on_create_rtv(ID3D12Resource *res, D3D12_CPU_DESCRIPTOR_HAND
 // The picture and the HUD draw into the back buffer as the first render target.
 void ListPlacement::on_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL)
 {
-    ID3D12Resource *res = n && rtvs ? back_views.bound(rtvs[0].ptr) : nullptr;
+    const auto binding = n && rtvs ? back_views.binding(rtvs[0].ptr) : BackBufferViews::Binding{};
+    auto *res = binding.res;
     if (Side *s = side_marks.find(list, res != nullptr)) {
         if (res)
             s->bound.store(res, std::memory_order_relaxed);
         s->back_current.store(res != nullptr, std::memory_order_relaxed);
         s->target_serial.fetch_add(1, std::memory_order_relaxed);
+        s->back_lifetime.store(binding.lifetime, std::memory_order_relaxed);
     } else if (res || side_marks.full()) {
         // A command list still needs its backbuffer binding when the side table runs out of keys.
         std::lock_guard<std::recursive_mutex> g(pipeline.lock);
@@ -104,9 +107,11 @@ void ListPlacement::on_render_targets(ID3D12GraphicsCommandList *list, UINT n, c
             auto &mark = marks[list];
             mark.bound_back = res;
             mark.back_current = true;
+            mark.back_lifetime = binding.lifetime;
             mark.bound_scene = nullptr;
         } else if (auto it = marks.find(list); it != marks.end()) {
             it->second.back_current = false;
+            it->second.back_lifetime = 0;
             it->second.bound_scene = nullptr;
         }
     }
@@ -136,6 +141,15 @@ unsigned ListPlacement::target_serial(ID3D12GraphicsCommandList *list)
     if (Side *s = side_marks.find(list, false))
         return s->target_serial.load(std::memory_order_relaxed);
     return 0;
+}
+
+bool ListPlacement::live_bound_back(ID3D12GraphicsCommandList *list, const Mark *mark, ID3D12Resource *back)
+{
+    if (!validate_rtvs || !back || !has_current_backbuffer(list))
+        return false;
+    if (Side *s = side_marks.find(list, false))
+        return back_views.live(back, s->back_lifetime.load(std::memory_order_relaxed));
+    return mark && back_views.live(back, mark->back_lifetime);
 }
 
 bool ListPlacement::back_in_rt(const Mark *mark, const ID3D12Resource *back)
@@ -261,7 +275,8 @@ bool ListPlacement::on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3
     const bool safe_close = hudless && hudless_batch_closes(hudless_transitions, whole_close, alias);
     if (m && m->bound_scene && (hudless_transitions || moves_back || alias)) {
         auto *scene_back = std::exchange(m->bound_scene, nullptr);
-        if (safe_close && !moves_back && bound == scene_back && back_in_rt(m, scene_back) && !m->unsafe_hudless &&
+        if (safe_close && !moves_back && bound == scene_back &&
+            (back_in_rt(m, scene_back) || (!m->target && live_bound_back(list, m, scene_back))) && !m->unsafe_hudless &&
             !m->multiple_hudless && (!m->hudless || m->hudless == hudless) && m->scene_target_serial == target_serial(list) &&
             has_current_backbuffer(list))
             record_scene(list, *m, scene_back, hudless);
@@ -295,6 +310,17 @@ bool ListPlacement::on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3
                 !pipeline.scene_backbuffer_is_direct(back))
                 w.hudless = hudless;
         }
+        if (!moves_back && !back && safe_close && live_bound_back(list, m, bound) &&
+            (!m || (!m->unsafe_hudless && !m->multiple_hudless && (!m->hudless || m->hudless == hudless))) &&
+            back_use(bound).place.split_step(pipeline.frame_count)) {
+            const auto &use = back_use(bound);
+            w.back = bound;
+            w.depth = m && m->depth ? m->depth : use.depth;
+            w.depth_state = m && m->depth ? m->depth_state : use.depth_state;
+            if (!pipeline.scene_backbuffer_is_direct(bound))
+                w.hudless = hudless;
+            w.path = "in-list (split step)";
+        }
         if (w.back) {
             if (!pipeline.gpu.device && !pipeline.recorder.init(w.back)) {
                 pipeline.broken = true;
@@ -308,6 +334,7 @@ bool ListPlacement::on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3
                 m->slot = k;
                 m->ran_back = w.back;
                 pipeline.report.stats.in_list++;
+                pipeline.report.stats.split_step += !back;
                 if (order_left) {
                     char at[24];
                     snprintf(at, sizeof at, " [PASSES@%04x]", unsigned(uintptr_t(w.back) & 0xffff));
@@ -408,15 +435,16 @@ void ListPlacement::on_scene_draw(ID3D12GraphicsCommandList *list)
     auto it = marks.find(list);
     Mark *m = absorb(list, it == marks.end() ? nullptr : &it->second);
     auto *back = bound_back(list, m);
-    // The RTV lookup is an identity hint. Only the list's actual barrier proves a live
-    // resource in render-target state, independent of descriptor handle reuse.
-    if (!back_in_rt(m, back) || m->slot >= 0)
+    // Use an actual backbuffer barrier when the list recorded one. A split list
+    // instead proves its live output through the RTV bound by the matching draw.
+    if ((m && m->slot >= 0) || (!back_in_rt(m, back) && ((m && m->target) || !live_bound_back(list, m, back))))
         return;
-    if (pipeline.scene_backbuffer_is_direct(m->target))
-        record_scene(list, *m, m->target, nullptr);
+    auto &mark = m ? *m : mark_of(list);
+    if (pipeline.scene_backbuffer_is_direct(back))
+        record_scene(list, mark, back, nullptr);
     else {
-        m->bound_scene = m->target;
-        m->scene_target_serial = target_serial(list);
+        mark.bound_scene = back;
+        mark.scene_target_serial = target_serial(list);
     }
 }
 

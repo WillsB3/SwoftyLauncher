@@ -16,6 +16,7 @@ struct SceneDrawProbe {
     uintptr_t return_site = 0;
     bool (*candidate)(ID3D12GraphicsCommandList *) = nullptr;
     void (*recorded)(ID3D12GraphicsCommandList *) = nullptr;
+    void (*invalidate_rtvs)(SIZE_T, UINT, UINT) = nullptr;
 };
 
 bool arm_graphics_draw_probes(DepthResourceFilter depth, SceneDrawProbe scene);

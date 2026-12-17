@@ -138,6 +138,7 @@ Hooks hooks;
 std::atomic<bool> enabled = false;
 std::atomic<bool> scene_enabled = false;
 SceneDrawProbe scene_probe;
+std::atomic<bool> rtv_tracking{false};
 bool profile_hooks = false;
 
 #define DEPTH_PROFILE(name)                                                                                                      \
@@ -273,7 +274,11 @@ private:
 HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPTOR_HEAP_DESC *desc, REFIID iid, void **out)
 {
     const HRESULT result = call_original<HRESULT>(hooks.heap, device, desc, &iid, out);
-    if (!enabled || FAILED(result) || !out || !*out || !desc || desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+    if (FAILED(result) || !out || !*out || !desc)
+        return result;
+    const bool rtv = desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV && rtv_tracking.load(std::memory_order_acquire);
+    const bool cbv = desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && enabled;
+    if (!rtv && !cbv)
         return result;
 
     ID3D12DescriptorHeap *heap = nullptr;
@@ -282,7 +287,9 @@ HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPT
 
     const SIZE_T begin = heap->GetCPUDescriptorHandleForHeapStart().ptr;
     const UINT stride = device->GetDescriptorHandleIncrementSize(desc->Type);
-    if (begin && stride && desc->NumDescriptors) {
+    if (rtv)
+        scene_probe.invalidate_rtvs(begin, stride, desc->NumDescriptors);
+    if (cbv && begin && stride && desc->NumDescriptors) {
         auto metadata = std::make_shared<CbvHeap>(begin, stride, desc->NumDescriptors);
         auto *lifetime = new CbvHeapLifetime(metadata);
         constexpr GUID key = {0x8310856e, 0x42fe, 0x4d21, {0x92, 0xf9, 0xb5, 0x28, 0x2b, 0xc2, 0x61, 0x83}};
@@ -402,6 +409,8 @@ void STDMETHODCALLTYPE copy_simple(ID3D12Device *device, UINT count, D3D12_CPU_D
 {
     DEPTH_PROFILE("simple descriptor copies");
     call_original<void>(hooks.copy_simple, device, count, dst, src, type);
+    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV && rtv_tracking.load(std::memory_order_acquire))
+        scene_probe.invalidate_rtvs(dst.ptr, device->GetDescriptorHandleIncrementSize(type), count);
     if (!enabled || !tracked_heap(type))
         return;
     if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
@@ -418,6 +427,11 @@ void STDMETHODCALLTYPE copy_descriptors(ID3D12Device *device, UINT nd, const D3D
 {
     DEPTH_PROFILE("descriptor ranges");
     call_original<void>(hooks.copy, device, nd, dst, ds, ns, src, ss, type);
+    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV && rtv_tracking.load(std::memory_order_acquire)) {
+        const auto stride = device->GetDescriptorHandleIncrementSize(type);
+        for (UINT i = 0; i < nd; ++i)
+            scene_probe.invalidate_rtvs(dst[i].ptr, stride, ds ? ds[i] : 1);
+    }
     if (!enabled || !tracked_heap(type))
         return;
     const bool cbv = type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -926,22 +940,25 @@ static bool install_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene
         SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr, IID_PPV_ARGS(&list))) &&
         (!filter || SUCCEEDED(device->CreateCommittedResource(
                         &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer))));
-    if (ok) {
+    if (ok && (filter || scene.return_site)) {
         auto **l = *reinterpret_cast<void ***>(list);
         ok = install(hooks.draw, l[12], reinterpret_cast<void *>(&draw), "depth writer DrawInstanced");
+    }
+    if (ok && (filter || scene.invalidate_rtvs)) {
+        auto **d = *reinterpret_cast<void ***>(device);
+        ok = install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "depth writer CreateDescriptorHeap") &&
+             install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "depth writer CopyDescriptors") &&
+             install(hooks.copy_simple, d[24], reinterpret_cast<void *>(&copy_simple), "depth writer CopyDescriptorsSimple");
     }
     if (ok && filter) {
         auto **d = *reinterpret_cast<void ***>(device);
         auto **l = *reinterpret_cast<void ***>(list);
         auto **r = *reinterpret_cast<void ***>(buffer);
         ok =
-            install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "depth writer CreateDescriptorHeap") &&
             install(hooks.srv, d[18], reinterpret_cast<void *>(&create_srv), "depth writer CreateShaderResourceView") &&
             install(hooks.uav, d[19], reinterpret_cast<void *>(&create_uav), "depth writer CreateUnorderedAccessView") &&
             install(hooks.cbv, d[17], reinterpret_cast<void *>(&create_cbv), "depth writer CreateConstantBufferView") &&
             install(hooks.dsv, d[21], reinterpret_cast<void *>(&create_dsv), "depth writer CreateDepthStencilView") &&
-            install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "depth writer CopyDescriptors") &&
-            install(hooks.copy_simple, d[24], reinterpret_cast<void *>(&copy_simple), "depth writer CopyDescriptorsSimple") &&
             install(hooks.root, d[16], reinterpret_cast<void *>(&create_root), "depth writer CreateRootSignature") &&
             install(hooks.pso, d[10], reinterpret_cast<void *>(&create_pso), "depth writer CreateGraphicsPipelineState") &&
             install(hooks.map, r[8], reinterpret_cast<void *>(&map), "depth writer Map") &&
@@ -963,6 +980,7 @@ static bool install_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene
     scene_probe = scene;
     enabled.store(ok && filter, std::memory_order_release);
     scene_enabled.store(ok && scene.return_site, std::memory_order_release);
+    rtv_tracking.store(ok && scene.invalidate_rtvs, std::memory_order_release);
     return ok;
 }
 
@@ -970,7 +988,8 @@ bool arm_graphics_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene)
 {
     static std::once_flag arm;
     std::call_once(arm, [filter, scene] { install_draw_probes(filter, scene); });
-    return enabled.load(std::memory_order_acquire) || scene_enabled.load(std::memory_order_acquire);
+    return enabled.load(std::memory_order_acquire) || scene_enabled.load(std::memory_order_acquire) ||
+           rtv_tracking.load(std::memory_order_acquire);
 }
 
 }

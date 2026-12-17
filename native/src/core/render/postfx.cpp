@@ -527,11 +527,16 @@ void Pipeline::setup()
     if (placement.state_armed) {
         const bool depth =
             (projection_requested || writer_trace) && runtime::running_build() == runtime::build_proof::Build::steam_1_0_145;
-        const uintptr_t scene =
-            config.passes.empty() && config.effects.empty() ? 0 : swofty::api->resolve("site_Render_PostFxSceneDrawReturn");
-        if (scene || depth) {
-            const auto probe = d3d12::SceneDrawProbe{scene, scene_draw_candidate, on_scene_draw};
+        const bool needs_rtvs = !config.passes.empty() || !config.effects.empty();
+        const uintptr_t scene = needs_rtvs ? swofty::api->resolve("site_Render_PostFxSceneDrawReturn") : 0;
+        if (needs_rtvs || depth) {
+            const auto invalidate_rtv = [](SIZE_T at, UINT stride, UINT count) {
+                pipeline.placement.invalidate_rtv_range(at, stride, count);
+            };
+            const auto probe =
+                d3d12::SceneDrawProbe{scene, scene_draw_candidate, on_scene_draw, needs_rtvs ? +invalidate_rtv : nullptr};
             const bool armed = d3d12::arm_graphics_draw_probes(depth ? watches_depth : nullptr, probe);
+            placement.validate_rtvs = armed && needs_rtvs;
             if (scene) {
                 if (armed) {
                     d3d12::on_resize([](IDXGISwapChain3 *sc) { pipeline.resize_scene_swapchain(sc); });
