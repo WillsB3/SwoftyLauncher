@@ -125,9 +125,9 @@ enum PictureEnd : uint8_t { END_NONE, END_BETWEEN, END_DEFER };
 struct PictureWait {
     bool open = false, may_defer = false;
 };
-inline PictureWait picture_wait(bool step_open, bool latch, bool game_frames)
+inline PictureWait picture_wait(bool step_open, bool latch, bool game_frames, bool closing_in_submission = false)
 {
-    return {step_open || latch, latch || (step_open && !game_frames)};
+    return {step_open || latch, latch || (step_open && (!game_frames || closing_in_submission))};
 }
 
 // Candidate HUD-less image inside one ExecuteCommandLists call. The picture and

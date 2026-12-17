@@ -374,6 +374,10 @@ bool ListPlacement::on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3
             (b.Transition.StateAfter & READ_STATES))
             m->tonemap = true;
         if (back) {
+            if (!m->target)
+                m->first_back_in_rt = !alias && b.Transition.StateBefore == D3D12_RESOURCE_STATE_RENDER_TARGET &&
+                                      b.Transition.Subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES &&
+                                      b.Flags == D3D12_RESOURCE_BARRIER_FLAG_NONE;
             if (b.Transition.StateBefore == D3D12_RESOURCE_STATE_RENDER_TARGET && (b.Transition.StateAfter & READ_STATES))
                 m->left_rt = true;
             m->multiple_back |= m->target && m->target != r;
@@ -381,7 +385,7 @@ bool ListPlacement::on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3
             m->state = b.Transition.StateAfter;
             m->target_whole = !alias && b.Transition.Subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES &&
                               b.Flags == D3D12_RESOURCE_BARRIER_FLAG_NONE;
-            if (b.Transition.StateAfter == D3D12_RESOURCE_STATE_RENDER_TARGET &&
+            if (m->target_whole && b.Transition.StateAfter == D3D12_RESOURCE_STATE_RENDER_TARGET &&
                 !(b.Transition.StateBefore & (READ_STATES | D3D12_RESOURCE_STATE_RENDER_TARGET))) {
                 BackUse &u = back_use(r);
                 if (!u.desc.Width)
@@ -481,6 +485,25 @@ ListPlacement::BackUse *ListPlacement::waiting_back()
     return at;
 }
 
+// A later list may still draw the picture before closing its auxiliary output.
+bool ListPlacement::later_closes_picture(const SubmittedPicture &picture, UINT count, ID3D12CommandList *const *lists) const
+{
+    for (UINT i = 0; i < count; ++i) {
+        auto it = marks.find(reinterpret_cast<ID3D12GraphicsCommandList *>(lists[i]));
+        if (it == marks.end())
+            continue;
+        const auto &m = it->second;
+        if (m.multiple_back || m.multiple_hudless || m.unsafe_hudless || (m.target && m.target != picture.back) ||
+            (m.scene_back && m.scene_back != picture.back))
+            return false;
+        if (m.hudless_closes_first && m.first_hudless == picture.hudless)
+            return true;
+        if (m.target || m.first_hudless)
+            return false;
+    }
+    return false;
+}
+
 // Submits the game's lists, the core's own list after a picture list that ended before the HUD or after the list
 // that closed a HUD-less step the picture's list left open, and a fence signal after any list the passes were
 // recorded into, so their slot is known done. A list that draws into the game's next back buffer closes the
@@ -524,8 +547,9 @@ void ListPlacement::on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *co
             }
             // A HUD-only list can use the pending picture before it leaves render-target state.
             // A list that was still drawing that picture can overwrite passes inserted before it.
-            if (m.target && m.target_whole && !m.multiple_back && m.state != D3D12_RESOURCE_STATE_RENDER_TARGET && split == n &&
-                !pipeline.killed_now() && !pipeline.config.passes.empty() &&
+            if (m.target && m.first_back_in_rt && m.target_whole && !m.multiple_back &&
+                m.state != D3D12_RESOURCE_STATE_RENDER_TARGET && split == n && !pipeline.killed_now() &&
+                !pipeline.config.passes.empty() &&
                 back_use(m.target).place.target_left(pipeline.frame_count, gl->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT,
                                                      m.scene_back == m.target)) {
                 split = i;
@@ -542,7 +566,7 @@ void ListPlacement::on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *co
             const SubmittedPicture previous = picture;
             picture.invalidate(m.target, m.first_hudless, m.hudless, m.multiple_hudless || m.multiple_back || m.unsafe_hudless);
             if (m.target && !m.tonemap)
-                back_use(m.target).place.moved(m.state == D3D12_RESOURCE_STATE_RENDER_TARGET);
+                back_use(m.target).place.moved(back_in_rt(&m, m.target));
             if (m.tonemap && m.slot < 0 && split == n && !hud_read.read_in(pipeline.frame_count) && !pipeline.killed_now() &&
                 !pipeline.config.passes.empty()) {
                 if (m.ui) {
@@ -557,14 +581,18 @@ void ListPlacement::on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *co
                     // with none in this one yet, they wait too: the HUD's list may still read the picture and
                     // run them there, and without that read they run at the fallbacks (postfx::HudRead).
                     bool open = m.hudless && (m.hudless_state & D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                    postfx::PictureWait wait =
-                        postfx::picture_wait(open, hud_read.latch(pipeline.frame_count),
-                                             pipeline.frame_clock.game_frames(GetTickCount64(), pipeline.started));
-                    postfx::PictureEnd end =
-                        back_use(m.target).place.picture_submitted(pipeline.frame_count, wait.open, wait.may_defer);
-                    if (end == postfx::END_DEFER && !m.multiple_hudless && !m.unsafe_hudless && m.hudless_state_whole &&
+                    SubmittedPicture candidate;
+                    if (!m.multiple_hudless && !m.unsafe_hudless && m.hudless_state_whole &&
                         m.hudless_state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS)
-                        picture = {m.target, m.hudless, pipeline.frame_count};
+                        candidate = {m.target, m.hudless, pipeline.frame_count};
+                    const bool by_submission = pipeline.frame_clock.game_frames(GetTickCount64(), pipeline.started);
+                    const bool closing_ahead =
+                        by_submission && candidate.hudless && later_closes_picture(candidate, n - i - 1, lists + i + 1);
+                    const auto wait =
+                        postfx::picture_wait(open, hud_read.latch(pipeline.frame_count), by_submission, closing_ahead);
+                    const auto end = back_use(m.target).place.picture_submitted(pipeline.frame_count, wait.open, wait.may_defer);
+                    if (end == postfx::END_DEFER && candidate.hudless)
+                        picture = candidate;
                     pipeline.report.stats.deferred += end == postfx::END_DEFER;
                     if (end == postfx::END_BETWEEN) {
                         split = i;
@@ -577,12 +605,14 @@ void ListPlacement::on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *co
                     }
                 }
             } else if (m.hudless_closes_first && !m.multiple_hudless && !m.unsafe_hudless && !m.multiple_back &&
-                       m.hudless_state_whole && (m.hudless_state & READ_STATES) && split == n && !pipeline.killed_now() &&
+                       m.hudless_state_whole && (m.hudless_state & READ_STATES) && !m.ui &&
+                       (!m.target || back_in_rt(&m, m.target)) && split == n && !pipeline.killed_now() &&
                        !pipeline.config.passes.empty()) {
                 // The list that closed a HUD-less step the picture's list left open, without running the passes
                 // in it: they run right after it while the back buffer is still a render target.
                 for (auto &u : back_uses) {
                     if (!previous.matches(u.back, m.hudless, pipeline.frame_count) || (m.target && m.target != u.back) ||
+                        (m.scene_back && m.scene_back != u.back) ||
                         !u.place.step_closed(pipeline.frame_count, gl->GetType() == D3D12_COMMAND_LIST_TYPE_DIRECT))
                         continue;
                     split = i;

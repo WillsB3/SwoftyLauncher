@@ -706,6 +706,9 @@ int main()
     CHECK(!presents_gone(20500, 20000, 10000) && presents_gone(21000, 20000, 10000));
     CHECK(!presents_gone(9000, 0, 10000) && !presents_gone(5000, 20000, 10000));
 
+    CHECK(!picture_wait(true, false, true).may_defer);
+    CHECK(picture_wait(true, false, true, true).may_defer);
+    CHECK(!picture_wait(false, false, true, true).may_defer);
     CHECK(hudless_batch_closes(1, true, false));
     CHECK(!hudless_batch_closes(0, false, false));
     CHECK(!hudless_batch_closes(2, true, false));
