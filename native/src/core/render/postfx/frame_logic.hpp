@@ -13,6 +13,13 @@ constexpr bool scene_buffer_current(uint64_t serial, uint64_t owner_serial, bool
     return serial == owner_serial && direct && now >= observed && now - observed < PRESENT_GONE_MS;
 }
 
+// A copy inserted before the batch can use the state of its sole whole-resource
+// transition. A later transition cannot prove the resource's pre-batch state.
+constexpr bool hudless_batch_closes(unsigned transitions, bool whole_close, bool aliases)
+{
+    return transitions == 1 && whole_close && !aliases;
+}
+
 // Whether no Present has reached the core's swapchain hooks for a second since the passes were made (started),
 // or since the last one.
 inline bool presents_gone(uint64_t now, uint64_t present_at, uint64_t started)

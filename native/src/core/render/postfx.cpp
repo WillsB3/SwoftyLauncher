@@ -110,13 +110,15 @@ void Pipeline::forget_scene_swapchain(void *sc)
 {
     std::lock_guard<std::recursive_mutex> g(lock);
     scene_swapchains.erase(sc);
+    frame_gen_poll.invalidate();
 }
 
 void Pipeline::observe_scene_swapchain(IDXGISwapChain3 *sc, const d3d12::Swapchain &known, ULONGLONG now)
 {
     const bool wrapper = known.streamline || hud::arm_policy::ffx_loader(known.fg);
-    const bool direct = hud::arm_policy::gate_for_swapchain(known.fg, known.streamline, [&] { return !frame_gen_on(now); }) ==
-                        hud::arm_policy::Gate::Direct;
+    // A named generator or FidelityFX loader can change its output at a lifecycle event.
+    // Let its actual HUD-less transition prove the output instead of trusting a cached XML value.
+    const bool direct = known.fg.empty() && (!wrapper || !frame_gen_on(now));
     auto it = scene_swapchains.find(sc);
     if (!direct && it == scene_swapchains.end())
         return;
@@ -369,9 +371,7 @@ void Pipeline::on_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, vo
         poll_broken_stock_lens(now);
         return;
     }
-    fg_on = !known || !known->queue || hud::arm_policy::gate_for_swapchain(known->fg, known->streamline, [&] {
-                                           return !frame_gen_on(now);
-                                       }) != hud::arm_policy::Gate::Direct;
+    fg_on = !known || !known->queue || !known->fg.empty() || (known->streamline && frame_gen_on(now));
     if (scene_requested.load(std::memory_order_relaxed) && known && known->queue)
         observe_scene_swapchain(sc, *known, now);
     std::string by = own_frames_by(known, caller);

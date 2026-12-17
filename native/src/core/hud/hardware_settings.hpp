@@ -22,6 +22,7 @@ public:
             file = path();
         return true;
     }
+    void invalidate() { checked = 0; }
     const std::wstring &file_path() const { return file; }
 
 private:

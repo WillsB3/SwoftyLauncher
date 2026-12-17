@@ -32,6 +32,8 @@ public:
         ID3D12Resource *first_hudless = nullptr;
         ID3D12Resource *bound_back = nullptr, *scene_back = nullptr;
         ID3D12Resource *bound_scene = nullptr;
+        unsigned scene_target_serial = 0;
+        bool target_whole = false, unsafe_hudless = false;
         bool hudless_closes_first = false, hudless_state_whole = false, multiple_hudless = false, back_current = false;
         std::vector<D3D12_RESOURCE_BARRIER> seen;
         std::string order;
@@ -94,6 +96,8 @@ private:
     void unmark(ID3D12GraphicsCommandList *list);
     Mark *absorb(ID3D12GraphicsCommandList *list, Mark *m);
     ID3D12Resource *bound_back(ID3D12GraphicsCommandList *list, const Mark *mark);
+    unsigned target_serial(ID3D12GraphicsCommandList *list);
+    static bool back_in_rt(const Mark *mark, const ID3D12Resource *back);
     bool record_scene(ID3D12GraphicsCommandList *list, Mark &mark, ID3D12Resource *back, ID3D12Resource *hudless);
     bool mark_aside(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_BARRIER *barriers, bool depth);
 

@@ -548,7 +548,7 @@ bool PassRecorder::record(const Where &w, int k)
 }
 
 bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D12_RESOURCE_STATES state, ID3D12Resource *hudless,
-                               D3D12_RESOURCE_STATES hudless_state, const char *path)
+                               D3D12_RESOURCE_STATES hudless_state, const char *path, bool confirmed_input)
 {
     if (!pipeline.gpu.device && !init(back)) {
         pipeline.broken = true;
@@ -563,8 +563,9 @@ bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D1
         swofty::log("[postfx] could not record the passes' command list; post-processing is off");
         return false;
     }
-    Where w{s.list, false, back, state, hudless, hudless_state, pipeline.placement.depth_res, pipeline.placement.depth_state,
-            path};
+    Where w{
+        s.list, false,          back, state, hudless, hudless_state, pipeline.placement.depth_res, pipeline.placement.depth_state,
+        path,   confirmed_input};
     bool made = record(w, k);
     if (FAILED(s.list->Close())) {
         pipeline.broken = true;
