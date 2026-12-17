@@ -4,3 +4,4 @@ site_Game_ChampionshipMode_ParticipantOrder	L2 record without an agree row from 
 site_Game_TrackInformationSystem_CarCountStore	L2 record without an agree row from a second contributor yet (binding.py agree); until then the track info car count guard stays off
 site_Game_ParameterStudioSystem_VehicleSlotIndex	L2 record without an agree row from a second contributor yet (binding.py agree); until then the parameter studio slot guard stays off
 site_Game_ParameterStudioSystem_VehicleLoopNext	L2 record without an agree row from a second contributor yet (binding.py agree); until then the parameter studio slot guard stays off
+site_Render_PostFxSceneDrawReturn	Optional scene draw binding pending independent review (Swofty-Developments/SwoftyLauncher#2192). The established PostFX placement handles missing bindings.
