@@ -387,7 +387,7 @@ void Pipeline::on_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, vo
         return;
     }
     fg_on = !known || !known->queue || !known->fg.empty() || (known->streamline && frame_gen_on(now));
-    if (scene_requested.load(std::memory_order_relaxed) && known && known->queue)
+    if (placement.validate_rtvs && !config.passes.empty() && known && known->queue)
         observe_scene_swapchain(sc, *known, now);
     std::string by = own_frames_by(known, caller);
     bool generated = !by.empty();
