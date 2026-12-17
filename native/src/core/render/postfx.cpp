@@ -537,11 +537,11 @@ void Pipeline::setup()
                 d3d12::SceneDrawProbe{scene, scene_draw_candidate, on_scene_draw, needs_rtvs ? +invalidate_rtv : nullptr};
             const bool armed = d3d12::arm_graphics_draw_probes(depth ? watches_depth : nullptr, probe);
             placement.validate_rtvs = armed && needs_rtvs;
+            if (placement.validate_rtvs) {
+                d3d12::on_resize([](IDXGISwapChain3 *sc) { pipeline.resize_scene_swapchain(sc); });
+                d3d12::on_swapchain_created([](const d3d12::Swapchain &sc) { pipeline.forget_scene_swapchain(sc.sc); });
+            }
             if (scene) {
-                if (armed) {
-                    d3d12::on_resize([](IDXGISwapChain3 *sc) { pipeline.resize_scene_swapchain(sc); });
-                    d3d12::on_swapchain_created([](const d3d12::Swapchain &sc) { pipeline.forget_scene_swapchain(sc.sc); });
-                }
                 scene_observer.store(armed, std::memory_order_relaxed);
                 scene_requested.store(armed && !config.passes.empty(), std::memory_order_relaxed);
                 swofty::log("[postfx] scene draw binding %s", armed ? "armed" : "unavailable");

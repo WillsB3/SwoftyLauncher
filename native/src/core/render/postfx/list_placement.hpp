@@ -32,7 +32,8 @@ public:
         ID3D12Resource *first_hudless = nullptr;
         ID3D12Resource *bound_back = nullptr, *scene_back = nullptr;
         ID3D12Resource *bound_scene = nullptr;
-        unsigned scene_target_serial = 0;
+        unsigned scene_target_serial = 0, back_target_serial = 0;
+        bool rejected_scene = false;
         uint64_t back_lifetime = 0;
         bool target_whole = false, first_back_in_rt = false, multiple_back = false, unsafe_hudless = false;
         bool hudless_closes_first = false, hudless_state_whole = false, multiple_hudless = false, back_current = false;
@@ -101,7 +102,7 @@ private:
     void unmark(ID3D12GraphicsCommandList *list);
     Mark *absorb(ID3D12GraphicsCommandList *list, Mark *m);
     ID3D12Resource *bound_back(ID3D12GraphicsCommandList *list, const Mark *mark);
-    unsigned target_serial(ID3D12GraphicsCommandList *list);
+    unsigned target_serial(ID3D12GraphicsCommandList *list, const Mark *mark);
     bool live_bound_back(ID3D12GraphicsCommandList *list, const Mark *mark, ID3D12Resource *back);
     static bool back_in_rt(const Mark *mark, const ID3D12Resource *back);
     bool later_closes_picture(const SubmittedPicture &picture, UINT count, ID3D12CommandList *const *lists) const;
