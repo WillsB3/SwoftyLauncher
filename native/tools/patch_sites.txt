@@ -243,21 +243,21 @@ core/hooks/ui_points.hpp: bool install(bool late, const std::string &subscribers
 core/loading/game_settings.cpp: list.push_back({Getter<K>::target, SWOFTY_MIXIN_WRAP, 100, (void *)&get<K>, (void **)&orig<K>}); => inline binding-consts target
 core/live/live_state.cpp: auto hook = runtime::loader::install(g_practice_target_hook, site, reinterpret_cast<void *>(&practice_target_label), => inline sig PRACTICE_TARGET_LABEL
 core/render/d3d12/arm_gate.cpp: if (!install(*e.hook, targets[i], detours[i], e.name)) => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: ok = install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "draw probe CreateDescriptorHeap") && => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: install(hooks.srv, d[18], reinterpret_cast<void *>(&create_srv), "draw probe CreateShaderResourceView") && => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: install(hooks.uav, d[19], reinterpret_cast<void *>(&create_uav), "draw probe CreateUnorderedAccessView") && => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: install(hooks.cbv, d[17], reinterpret_cast<void *>(&create_cbv), "draw probe CreateConstantBufferView") && => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "draw probe CopyDescriptors") && => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: install(hooks.copy_simple, d[24], reinterpret_cast<void *>(&copy_simple), "draw probe CopyDescriptorsSimple") && => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: install(hooks.root, d[16], reinterpret_cast<void *>(&create_root), "draw probe CreateRootSignature") && => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: install(hooks.draw, l[12], reinterpret_cast<void *>(&draw), "draw probe DrawInstanced"); => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: ok = install(hooks.dsv, d[21], reinterpret_cast<void *>(&create_dsv), "depth writer CreateDepthStencilView") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "depth writer CreateDescriptorHeap") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.srv, d[18], reinterpret_cast<void *>(&create_srv), "depth writer CreateShaderResourceView") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.uav, d[19], reinterpret_cast<void *>(&create_uav), "depth writer CreateUnorderedAccessView") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.cbv, d[17], reinterpret_cast<void *>(&create_cbv), "depth writer CreateConstantBufferView") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.dsv, d[21], reinterpret_cast<void *>(&create_dsv), "depth writer CreateDepthStencilView") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "depth writer CopyDescriptors") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.copy_simple, d[24], reinterpret_cast<void *>(&copy_simple), "depth writer CopyDescriptorsSimple") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.root, d[16], reinterpret_cast<void *>(&create_root), "depth writer CreateRootSignature") && => outside d3d12
 core/render/d3d12/depth_writer_probe.cpp: install(hooks.pso, d[10], reinterpret_cast<void *>(&create_pso), "depth writer CreateGraphicsPipelineState") && => outside d3d12
 core/render/d3d12/depth_writer_probe.cpp: install(hooks.map, r[8], reinterpret_cast<void *>(&map), "depth writer Map") && => outside d3d12
 core/render/d3d12/depth_writer_probe.cpp: install(hooks.unmap, r[9], reinterpret_cast<void *>(&unmap), "depth writer Unmap") && => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: ok = install(hooks.draw, l[12], reinterpret_cast<void *>(&draw), "depth writer DrawInstanced"); => outside d3d12
 core/render/d3d12/depth_writer_probe.cpp: install(hooks.indexed, l[13], reinterpret_cast<void *>(&indexed), "depth writer DrawIndexedInstanced") && => outside d3d12
 core/render/d3d12/depth_writer_probe.cpp: install(hooks.indirect, l[59], reinterpret_cast<void *>(&indirect), "depth writer ExecuteIndirect") && => outside d3d12
-core/render/d3d12/depth_writer_probe.cpp: install(hooks.signature, d[41], reinterpret_cast<void *>(&create_signature), => outside d3d12
+core/render/d3d12/depth_writer_probe.cpp: install(hooks.signature, d[41], reinterpret_cast<void *>(&create_signature), "depth writer CreateCommandSignature") && => outside d3d12
 core/render/d3d12/depth_writer_probe.cpp: install(hooks.clear, l[47], reinterpret_cast<void *>(&clear), "depth writer ClearDepthStencilView"); => outside d3d12
 core/render/d3d12/device_hooks.cpp: ok = install(hooks.setname, (*reinterpret_cast<void ***>(buffer))[SETNAME_SLOT], => outside d3d12
 core/render/d3d12/device_hooks.cpp: install(hooks.barrier, (*reinterpret_cast<void ***>(list))[BARRIER_SLOT], => outside d3d12

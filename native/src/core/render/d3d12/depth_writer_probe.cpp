@@ -136,67 +136,9 @@ struct DepthGeneration {
 
 Hooks hooks;
 std::atomic<bool> enabled = false;
-bool profile_hooks = false;
 std::atomic<bool> scene_enabled = false;
 SceneDrawProbe scene_probe;
-struct SceneViewBindings {
-    using Views = std::map<SIZE_T, ID3D12Resource *>;
-    std::mutex lock;
-    Views views;
-    std::unordered_map<ID3D12RootSignature *, std::vector<TableSlot>> roots;
-
-    // Most D3D12 descriptor writes never touch a HUD-less view. The page
-    // counts let those writes skip the sparse map and its lock. Hash
-    // collisions only make a write take the checked path.
-    static constexpr SIZE_T page_shift = 8;
-    static constexpr unsigned bucket_bits = 13;
-    std::array<std::atomic<unsigned>, 1 << bucket_bits> page_counts{};
-
-    static size_t bucket(SIZE_T page) { return size_t((uint64_t(page) * 0x9e3779b97f4a7c15ull) >> (64 - bucket_bits)); }
-
-    bool may_touch(SIZE_T address, SIZE_T bytes) const
-    {
-        const SIZE_T first = address >> page_shift;
-        const SIZE_T last = (address + bytes - 1) >> page_shift;
-        if (last < first || last - first > 64)
-            return true;
-        for (SIZE_T page = first; page <= last; ++page)
-            if (page_counts[bucket(page)].load(std::memory_order_acquire))
-                return true;
-        return false;
-    }
-
-    Views::iterator erase(Views::iterator it)
-    {
-        const size_t index = bucket(it->first >> page_shift);
-        auto next = views.erase(it);
-        page_counts[index].fetch_sub(1, std::memory_order_release);
-        return next;
-    }
-
-    void set(SIZE_T address, ID3D12Resource *resource)
-    {
-        const auto it = views.find(address);
-        if (!resource) {
-            if (it != views.end())
-                erase(it);
-            return;
-        }
-        if (it != views.end()) {
-            it->second = resource;
-            return;
-        }
-        page_counts[bucket(address >> page_shift)].fetch_add(1, std::memory_order_release);
-        views.emplace(address, resource);
-    }
-};
-
-SceneViewBindings &scene_bindings()
-{
-    // Descriptor heaps may release their metadata after core teardown begins.
-    static auto *bindings = new SceneViewBindings;
-    return *bindings;
-}
+bool profile_hooks = false;
 
 #define DEPTH_PROFILE(name)                                                                                                      \
     static const uint32_t profile_id = profile_hooks ? perf::probe("depth writer", name) : 0;                                    \
@@ -229,20 +171,19 @@ template <class Ret, class... Args> Ret call_original(safetyhook::InlineHook &ho
 using CbvSlot = std::atomic<D3D12_GPU_VIRTUAL_ADDRESS>;
 
 struct CbvHeap {
-    CbvHeap(SIZE_T begin, UINT stride, UINT count, bool depth, bool scene)
-        : begin(begin), stride(stride), count(count), scene(scene), slots(depth ? std::make_unique<CbvSlot[]>(count) : nullptr)
+    CbvHeap(SIZE_T begin, UINT stride, UINT count)
+        : begin(begin), stride(stride), count(count), slots(std::make_unique<CbvSlot[]>(count))
     {
     }
 
     const SIZE_T begin;
     const UINT stride, count;
-    const bool scene;
     const std::unique_ptr<CbvSlot[]> slots;
     std::atomic<bool> alive = true;
 
     CbvSlot *lookup(SIZE_T at, UINT length) const
     {
-        if (!slots || at < begin || !alive.load(std::memory_order_acquire))
+        if (at < begin || !alive.load(std::memory_order_acquire))
             return nullptr;
         const SIZE_T offset = at - begin;
         const SIZE_T index = offset / stride;
@@ -287,20 +228,12 @@ public:
         const ULONG references = --references_;
         if (!references) {
             heap_->alive.store(false, std::memory_order_release);
-            if (heap_->slots) {
-                auto &directory = cbv_directory();
+            auto &directory = cbv_directory();
+            {
                 std::unique_lock lock(directory.mutex);
                 const auto it = directory.heaps.find(heap_->begin);
                 if (it != directory.heaps.end() && it->second == heap_)
                     directory.heaps.erase(it);
-            }
-            if (heap_->scene) {
-                auto &bindings = scene_bindings();
-                std::lock_guard lock(bindings.lock);
-                const auto end = heap_->begin + SIZE_T(heap_->count) * heap_->stride;
-                auto it = bindings.views.lower_bound(heap_->begin);
-                while (it != bindings.views.end() && it->first < end)
-                    it = bindings.erase(it);
             }
             delete this;
         }
@@ -340,8 +273,7 @@ private:
 HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPTOR_HEAP_DESC *desc, REFIID iid, void **out)
 {
     const HRESULT result = call_original<HRESULT>(hooks.heap, device, desc, &iid, out);
-    if ((!enabled && !scene_enabled) || FAILED(result) || !out || !*out || !desc ||
-        desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+    if (!enabled || FAILED(result) || !out || !*out || !desc || desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
         return result;
 
     ID3D12DescriptorHeap *heap = nullptr;
@@ -351,10 +283,10 @@ HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPT
     const SIZE_T begin = heap->GetCPUDescriptorHandleForHeapStart().ptr;
     const UINT stride = device->GetDescriptorHandleIncrementSize(desc->Type);
     if (begin && stride && desc->NumDescriptors) {
-        auto metadata = std::make_shared<CbvHeap>(begin, stride, desc->NumDescriptors, enabled, scene_enabled);
+        auto metadata = std::make_shared<CbvHeap>(begin, stride, desc->NumDescriptors);
         auto *lifetime = new CbvHeapLifetime(metadata);
         constexpr GUID key = {0x8310856e, 0x42fe, 0x4d21, {0x92, 0xf9, 0xb5, 0x28, 0x2b, 0xc2, 0x61, 0x83}};
-        if (SUCCEEDED(heap->SetPrivateDataInterface(key, lifetime)) && metadata->slots) {
+        if (SUCCEEDED(heap->SetPrivateDataInterface(key, lifetime))) {
             auto &directory = cbv_directory();
             std::unique_lock lock(directory.mutex);
             directory.heaps.insert_or_assign(begin, std::move(metadata));
@@ -372,47 +304,6 @@ void set_cbv(SIZE_T at, D3D12_GPU_VIRTUAL_ADDRESS address)
         slot->store(address, std::memory_order_relaxed);
 }
 
-void set_scene_view(SIZE_T handle, ID3D12Resource *resource = nullptr)
-{
-    if (!scene_enabled)
-        return;
-    auto &bindings = scene_bindings();
-    if (!resource && !bindings.may_touch(handle, 1))
-        return;
-    std::lock_guard lock(bindings.lock);
-    bindings.set(handle, resource);
-}
-
-void copy_scene_views(SIZE_T dst, SIZE_T src, UINT count, UINT stride)
-{
-    if (!scene_enabled || !count || !stride || dst == src)
-        return;
-    auto &bindings = scene_bindings();
-    const SIZE_T bytes = SIZE_T(count) * stride;
-    if (!bindings.may_touch(src, bytes) && !bindings.may_touch(dst, bytes))
-        return;
-
-    std::lock_guard lock(bindings.lock);
-    auto &scene_views = bindings.views;
-    if (count == 1) {
-        const auto view = scene_views.find(src);
-        bindings.set(dst, view != scene_views.end() ? view->second : nullptr);
-        return;
-    }
-    thread_local std::vector<std::pair<SIZE_T, ID3D12Resource *>> copies;
-    copies.clear();
-    for (auto it = scene_views.lower_bound(src); it != scene_views.end() && it->first - src < bytes; ++it)
-        if ((it->first - src) % stride == 0)
-            copies.emplace_back(it->first - src, it->second);
-    for (auto it = scene_views.lower_bound(dst); it != scene_views.end() && it->first - dst < bytes;)
-        if ((it->first - dst) % stride == 0)
-            it = bindings.erase(it);
-        else
-            ++it;
-    for (const auto &[offset, resource] : copies)
-        bindings.set(dst + offset, resource);
-}
-
 void STDMETHODCALLTYPE create_cbv(ID3D12Device *device, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc,
                                   D3D12_CPU_DESCRIPTOR_HANDLE at)
 {
@@ -420,14 +311,12 @@ void STDMETHODCALLTYPE create_cbv(ID3D12Device *device, const D3D12_CONSTANT_BUF
     call_original<void>(hooks.cbv, device, desc, at);
     if (enabled)
         set_cbv(at.ptr, desc && desc->SizeInBytes == scene_size ? desc->BufferLocation : 0);
-    set_scene_view(at.ptr);
 }
 
 void STDMETHODCALLTYPE create_srv(ID3D12Device *device, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc,
                                   D3D12_CPU_DESCRIPTOR_HANDLE at)
 {
     call_original<void>(hooks.srv, device, resource, desc, at);
-    set_scene_view(at.ptr);
     if (enabled)
         set_cbv(at.ptr, 0);
 }
@@ -436,11 +325,6 @@ void STDMETHODCALLTYPE create_uav(ID3D12Device *device, ID3D12Resource *resource
                                   const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE at)
 {
     call_original<void>(hooks.uav, device, resource, counter, desc, at);
-    if (scene_enabled) {
-        const bool base = !desc || (desc->ViewDimension == D3D12_UAV_DIMENSION_TEXTURE2D && desc->Texture2D.MipSlice == 0 &&
-                                    desc->Texture2D.PlaneSlice == 0);
-        set_scene_view(at.ptr, base && resource && scene_probe.watches_uav(resource) ? resource : nullptr);
-    }
     if (enabled)
         set_cbv(at.ptr, 0);
 }
@@ -518,14 +402,11 @@ void STDMETHODCALLTYPE copy_simple(ID3D12Device *device, UINT count, D3D12_CPU_D
 {
     DEPTH_PROFILE("simple descriptor copies");
     call_original<void>(hooks.copy_simple, device, count, dst, src, type);
-    if ((!enabled && !scene_enabled) || !tracked_heap(type))
+    if (!enabled || !tracked_heap(type))
         return;
     if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
-        if (enabled)
-            copy_cbvs(dst.ptr, src.ptr, count);
-        if (scene_enabled)
-            copy_scene_views(dst.ptr, src.ptr, count, device->GetDescriptorHandleIncrementSize(type));
-    } else if (enabled) {
+        copy_cbvs(dst.ptr, src.ptr, count);
+    } else {
         std::lock_guard lock(mutex);
         copy_dsvs(dst.ptr, src.ptr, count, device->GetDescriptorHandleIncrementSize(type));
     }
@@ -537,11 +418,9 @@ void STDMETHODCALLTYPE copy_descriptors(ID3D12Device *device, UINT nd, const D3D
 {
     DEPTH_PROFILE("descriptor ranges");
     call_original<void>(hooks.copy, device, nd, dst, ds, ns, src, ss, type);
-    if ((!enabled && !scene_enabled) || !tracked_heap(type))
+    if (!enabled || !tracked_heap(type))
         return;
     const bool cbv = type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    if (!cbv && !enabled)
-        return;
     std::unique_lock lock(mutex, std::defer_lock);
     if (!cbv)
         lock.lock();
@@ -553,13 +432,10 @@ void STDMETHODCALLTYPE copy_descriptors(ID3D12Device *device, UINT nd, const D3D
         const UINT count = (std::min)(dsize - di, ssize - si);
         const SIZE_T to = dst[d].ptr + SIZE_T(di) * stride;
         const SIZE_T from = src[s].ptr + SIZE_T(si) * stride;
-        if (cbv) {
-            if (enabled)
-                copy_cbvs(to, from, count);
-            copy_scene_views(to, from, count, stride);
-        } else {
+        if (cbv)
+            copy_cbvs(to, from, count);
+        else
             copy_dsvs(to, from, count, stride);
-        }
         di += count;
         si += count;
         if (di == dsize) {
@@ -573,7 +449,7 @@ void STDMETHODCALLTYPE copy_descriptors(ID3D12Device *device, UINT nd, const D3D
     }
 }
 
-std::optional<TableSlot> scene_table(const void *blob, SIZE_T size, std::vector<TableSlot> &uavs)
+std::optional<TableSlot> scene_table(const void *blob, SIZE_T size)
 {
     auto deserialize = reinterpret_cast<decltype(&D3D12CreateVersionedRootSignatureDeserializer)>(
         GetProcAddress(GetModuleHandleW(L"d3d12.dll"), "D3D12CreateVersionedRootSignatureDeserializer"));
@@ -588,21 +464,16 @@ std::optional<TableSlot> scene_table(const void *blob, SIZE_T size, std::vector<
         const auto &signature = desc->Desc_1_1;
         for (UINT t = 0; t < signature.NumParameters; ++t) {
             const auto &param = signature.pParameters[t];
-            if (param.ParameterType != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE)
+            if (param.ParameterType != D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE ||
+                (param.ShaderVisibility != D3D12_SHADER_VISIBILITY_ALL &&
+                 param.ShaderVisibility != D3D12_SHADER_VISIBILITY_VERTEX))
                 continue;
-            const bool vertex =
-                param.ShaderVisibility == D3D12_SHADER_VISIBILITY_ALL || param.ShaderVisibility == D3D12_SHADER_VISIBILITY_VERTEX;
-            const bool pixel =
-                param.ShaderVisibility == D3D12_SHADER_VISIBILITY_ALL || param.ShaderVisibility == D3D12_SHADER_VISIBILITY_PIXEL;
             UINT offset = 0;
             for (UINT i = 0; i < param.DescriptorTable.NumDescriptorRanges; ++i) {
                 const auto &range = param.DescriptorTable.pDescriptorRanges[i];
                 if (range.OffsetInDescriptorsFromTableStart != D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND)
                     offset = range.OffsetInDescriptorsFromTableStart;
-                if (scene_enabled && pixel && range.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_UAV && range.NumDescriptors <= 64)
-                    for (UINT index = 0; index < range.NumDescriptors; ++index)
-                        uavs.push_back({t, offset + index});
-                if (vertex && range.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_CBV && range.RegisterSpace == 0 &&
+                if (range.RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_CBV && range.RegisterSpace == 0 &&
                     range.BaseShaderRegister <= 4 && 4 - range.BaseShaderRegister < range.NumDescriptors)
                     result = TableSlot{t, offset + 4 - range.BaseShaderRegister};
                 offset += range.NumDescriptors;
@@ -616,26 +487,15 @@ std::optional<TableSlot> scene_table(const void *blob, SIZE_T size, std::vector<
 HRESULT STDMETHODCALLTYPE create_root(ID3D12Device *device, UINT mask, const void *blob, SIZE_T size, REFIID iid, void **out)
 {
     auto hr = call_original<HRESULT>(hooks.root, device, mask, blob, size, iid, out);
-    if ((!enabled && !scene_enabled) || FAILED(hr) || !out || !*out || iid != __uuidof(ID3D12RootSignature))
+    if (!enabled || FAILED(hr) || !out || !*out)
         return hr;
-    std::vector<TableSlot> uavs;
-    auto slot = scene_table(blob, size, uavs);
+    auto slot = scene_table(blob, size);
+    std::lock_guard lock(pipeline_metadata);
     auto *root = static_cast<ID3D12RootSignature *>(*out);
-    if (scene_enabled) {
-        auto &bindings = scene_bindings();
-        std::lock_guard lock(bindings.lock);
-        if (!uavs.empty())
-            bindings.roots[root] = std::move(uavs);
-        else
-            bindings.roots.erase(root);
-    }
-    if (enabled) {
-        std::lock_guard lock(pipeline_metadata);
-        if (slot)
-            roots[root] = *slot;
-        else
-            roots.erase(root);
-    }
+    if (slot)
+        roots[root] = *slot;
+    else
+        roots.erase(root);
     return hr;
 }
 
@@ -672,10 +532,11 @@ void STDMETHODCALLTYPE unmap(ID3D12Resource *resource, UINT sub, const D3D12_RAN
     call_original<void>(hooks.unmap, resource, sub, range);
 }
 
-SIZE_T scene_descriptor_slot(const ListState &state, TableSlot slot, DepthWriterList &writer)
+SIZE_T scene_descriptor_slot(const ListState &state, TableSlot slot)
 {
     if (slot.table >= state.tables || !(state.live_graphics_tables & (uint64_t{1} << slot.table)))
         return 0;
+    auto &writer = *state.depth_writer;
     const bool same_heap =
         writer.scene_heap && std::find(state.heap, state.heap + state.heaps, writer.scene_heap) != state.heap + state.heaps;
     if (!same_heap) {
@@ -762,7 +623,7 @@ void record_draw(ID3D12GraphicsCommandList *list, ID3D12CommandSignature *indire
     }
     const TableSlot scene = root->second;
     lock.unlock();
-    const SIZE_T descriptor = scene_descriptor_slot(*state, scene, *state->depth_writer);
+    const SIZE_T descriptor = scene_descriptor_slot(*state, scene);
     if (!descriptor) {
         ++writes.unknown_cbv;
         return;
@@ -770,54 +631,21 @@ void record_draw(ID3D12GraphicsCommandList *list, ID3D12CommandSignature *indire
     writes.add(descriptor);
 }
 
-ID3D12Resource *bound_scene_uav(ID3D12GraphicsCommandList *list)
-{
-    DEPTH_PROFILE("scene draw binding");
-    ListState state{};
-    if (!list_state(list, state))
-        return nullptr;
-    ID3D12Resource *match = nullptr;
-    {
-        auto &bindings = scene_bindings();
-        std::lock_guard lock(bindings.lock);
-        const auto tables = bindings.roots.find(state.graphics_root);
-        if (tables == bindings.roots.end())
-            return nullptr;
-        DepthWriterList heap{};
-        for (const auto slot : tables->second) {
-            const auto entry = bindings.views.find(scene_descriptor_slot(state, slot, heap));
-            if (entry == bindings.views.end() || !scene_probe.watches_uav(entry->second))
-                continue;
-            if (match && match != entry->second)
-                return nullptr;
-            match = entry->second;
-        }
-    }
-    return match;
-}
-
-bool is_scene_draw()
-{
-    // The binding identifies the engine call that records the scene, independently of its outputs.
-    void *frames[16]{};
-    const auto count = RtlCaptureStackBackTrace(0, 16, frames, nullptr);
-    const auto site = reinterpret_cast<void *>(scene_probe.return_site);
-    return std::find(frames, frames + count, site) != frames + count;
-}
-
 void STDMETHODCALLTYPE draw(ID3D12GraphicsCommandList *list, UINT v, UINT n, UINT first, UINT base)
 {
     DEPTH_PROFILE("direct draw dispatch");
     if (v && n)
         record_draw(list);
-    const auto route = scene_enabled && v == 3 && n == 1 ? scene_probe.route(list) : SceneDrawRoute::disabled;
-    ID3D12Resource *extra_output = nullptr;
-    if (route == SceneDrawRoute::backbuffer_and_uav)
-        extra_output = bound_scene_uav(list);
-    const bool scene = (route == SceneDrawRoute::backbuffer || extra_output) && is_scene_draw();
+    bool scene = false;
+    if (scene_enabled.load(std::memory_order_acquire) && v == 3 && n == 1 && scene_probe.candidate(list)) {
+        void *frames[16]{};
+        const auto count = RtlCaptureStackBackTrace(0, 16, frames, nullptr);
+        const auto site = reinterpret_cast<void *>(scene_probe.return_site);
+        scene = std::find(frames, frames + count, site) != frames + count;
+    }
     call_original<void>(hooks.draw, list, v, n, first, base);
     if (scene)
-        scene_probe.recorded(list, route, extra_output);
+        scene_probe.recorded(list);
 }
 
 void STDMETHODCALLTYPE indexed(ID3D12GraphicsCommandList *list, UINT indices, UINT n, UINT first, INT base, UINT start)
@@ -1099,28 +927,29 @@ static bool install_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene
         (!filter || SUCCEEDED(device->CreateCommittedResource(
                         &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer))));
     if (ok) {
+        auto **l = *reinterpret_cast<void ***>(list);
+        ok = install(hooks.draw, l[12], reinterpret_cast<void *>(&draw), "depth writer DrawInstanced");
+    }
+    if (ok && filter) {
         auto **d = *reinterpret_cast<void ***>(device);
         auto **l = *reinterpret_cast<void ***>(list);
-        ok = install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "draw probe CreateDescriptorHeap") &&
-             install(hooks.srv, d[18], reinterpret_cast<void *>(&create_srv), "draw probe CreateShaderResourceView") &&
-             install(hooks.uav, d[19], reinterpret_cast<void *>(&create_uav), "draw probe CreateUnorderedAccessView") &&
-             install(hooks.cbv, d[17], reinterpret_cast<void *>(&create_cbv), "draw probe CreateConstantBufferView") &&
-             install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "draw probe CopyDescriptors") &&
-             install(hooks.copy_simple, d[24], reinterpret_cast<void *>(&copy_simple), "draw probe CopyDescriptorsSimple") &&
-             install(hooks.root, d[16], reinterpret_cast<void *>(&create_root), "draw probe CreateRootSignature") &&
-             install(hooks.draw, l[12], reinterpret_cast<void *>(&draw), "draw probe DrawInstanced");
-        if (ok && filter) {
-            auto **r = *reinterpret_cast<void ***>(buffer);
-            ok = install(hooks.dsv, d[21], reinterpret_cast<void *>(&create_dsv), "depth writer CreateDepthStencilView") &&
-                 install(hooks.pso, d[10], reinterpret_cast<void *>(&create_pso), "depth writer CreateGraphicsPipelineState") &&
-                 install(hooks.map, r[8], reinterpret_cast<void *>(&map), "depth writer Map") &&
-                 install(hooks.unmap, r[9], reinterpret_cast<void *>(&unmap), "depth writer Unmap") &&
-                 install(hooks.indexed, l[13], reinterpret_cast<void *>(&indexed), "depth writer DrawIndexedInstanced") &&
-                 install(hooks.indirect, l[59], reinterpret_cast<void *>(&indirect), "depth writer ExecuteIndirect") &&
-                 install(hooks.signature, d[41], reinterpret_cast<void *>(&create_signature),
-                         "depth writer CreateCommandSignature") &&
-                 install(hooks.clear, l[47], reinterpret_cast<void *>(&clear), "depth writer ClearDepthStencilView");
-        }
+        auto **r = *reinterpret_cast<void ***>(buffer);
+        ok =
+            install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "depth writer CreateDescriptorHeap") &&
+            install(hooks.srv, d[18], reinterpret_cast<void *>(&create_srv), "depth writer CreateShaderResourceView") &&
+            install(hooks.uav, d[19], reinterpret_cast<void *>(&create_uav), "depth writer CreateUnorderedAccessView") &&
+            install(hooks.cbv, d[17], reinterpret_cast<void *>(&create_cbv), "depth writer CreateConstantBufferView") &&
+            install(hooks.dsv, d[21], reinterpret_cast<void *>(&create_dsv), "depth writer CreateDepthStencilView") &&
+            install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "depth writer CopyDescriptors") &&
+            install(hooks.copy_simple, d[24], reinterpret_cast<void *>(&copy_simple), "depth writer CopyDescriptorsSimple") &&
+            install(hooks.root, d[16], reinterpret_cast<void *>(&create_root), "depth writer CreateRootSignature") &&
+            install(hooks.pso, d[10], reinterpret_cast<void *>(&create_pso), "depth writer CreateGraphicsPipelineState") &&
+            install(hooks.map, r[8], reinterpret_cast<void *>(&map), "depth writer Map") &&
+            install(hooks.unmap, r[9], reinterpret_cast<void *>(&unmap), "depth writer Unmap") &&
+            install(hooks.indexed, l[13], reinterpret_cast<void *>(&indexed), "depth writer DrawIndexedInstanced") &&
+            install(hooks.indirect, l[59], reinterpret_cast<void *>(&indirect), "depth writer ExecuteIndirect") &&
+            install(hooks.signature, d[41], reinterpret_cast<void *>(&create_signature), "depth writer CreateCommandSignature") &&
+            install(hooks.clear, l[47], reinterpret_cast<void *>(&clear), "depth writer ClearDepthStencilView");
     }
     if (list)
         list->Close();
@@ -1137,10 +966,10 @@ static bool install_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene
     return ok;
 }
 
-bool arm_graphics_draw_probes(DepthResourceFilter depth, SceneDrawProbe scene)
+bool arm_graphics_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene)
 {
     static std::once_flag arm;
-    std::call_once(arm, [depth, scene] { install_draw_probes(depth, scene); });
+    std::call_once(arm, [filter, scene] { install_draw_probes(filter, scene); });
     return enabled.load(std::memory_order_acquire) || scene_enabled.load(std::memory_order_acquire);
 }
 

@@ -31,6 +31,7 @@ public:
         ID3D12Resource *depth;
         D3D12_RESOURCE_STATES depth_state;
         const char *path;
+        bool confirmed_generated_input = false;
     };
 
     explicit PassRecorder(Pipeline &owner) : pipeline(owner) {}

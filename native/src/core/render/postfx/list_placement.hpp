@@ -31,6 +31,7 @@ public:
                               depth_state = D3D12_RESOURCE_STATE_COMMON;
         ID3D12Resource *first_hudless = nullptr;
         ID3D12Resource *bound_back = nullptr, *scene_back = nullptr;
+        ID3D12Resource *bound_scene = nullptr;
         bool hudless_closes_first = false, hudless_state_whole = false, multiple_hudless = false, back_current = false;
         std::vector<D3D12_RESOURCE_BARRIER> seen;
         std::string order;
@@ -75,7 +76,7 @@ public:
     void on_create_rtv(ID3D12Resource *res, D3D12_CPU_DESCRIPTOR_HANDLE at);
     void on_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL);
     bool has_current_backbuffer(ID3D12GraphicsCommandList *list);
-    void on_scene_draw(ID3D12GraphicsCommandList *list, d3d12::SceneDrawRoute route, ID3D12Resource *hudless);
+    void on_scene_draw(ID3D12GraphicsCommandList *list);
     bool on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_BARRIER *barriers);
     void on_reset(ID3D12GraphicsCommandList *list);
     void on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *const *lists, d3d12::ExecPlan &plan);
@@ -93,6 +94,7 @@ private:
     void unmark(ID3D12GraphicsCommandList *list);
     Mark *absorb(ID3D12GraphicsCommandList *list, Mark *m);
     ID3D12Resource *bound_back(ID3D12GraphicsCommandList *list, const Mark *mark);
+    bool record_scene(ID3D12GraphicsCommandList *list, Mark &mark, ID3D12Resource *back, ID3D12Resource *hudless);
     bool mark_aside(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_BARRIER *barriers, bool depth);
 
     Pipeline &pipeline;

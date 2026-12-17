@@ -8,17 +8,9 @@ namespace render::postfx {
 
 inline constexpr uint64_t PRESENT_GONE_MS = 1000;
 
-// Select the frame generator's image contract separately from recognizing the
-// game draw. An unverified generator keeps the existing submission placement.
-enum class SceneImageInput : uint8_t { backbuffer, with_uav, unverified };
-
-constexpr SceneImageInput scene_image_input(bool known_queue, bool generating, bool fidelityfx)
+constexpr bool scene_buffer_current(uint64_t serial, uint64_t owner_serial, bool direct, uint64_t observed, uint64_t now)
 {
-    if (!known_queue)
-        return SceneImageInput::unverified;
-    if (fidelityfx)
-        return SceneImageInput::with_uav;
-    return generating ? SceneImageInput::unverified : SceneImageInput::backbuffer;
+    return serial == owner_serial && direct && now >= observed && now - observed < PRESENT_GONE_MS;
 }
 
 // Whether no Present has reached the core's swapchain hooks for a second since the passes were made (started),

@@ -11,15 +11,11 @@ namespace render::d3d12 {
 // Opt-in observer that associates a sampled depth texture with the graphics
 // bindings used by the submitted draws that wrote it.
 using DepthResourceFilter = bool (*)(ID3D12Resource *);
-// The observer recognizes the same engine draw for each output. A consumer
-// can request an additional UAV when that draw writes a second scene image.
-enum class SceneDrawRoute : uint8_t { disabled, backbuffer, backbuffer_and_uav };
-
+// Reports the engine draw after it has been recorded. The consumer verifies its outputs.
 struct SceneDrawProbe {
     uintptr_t return_site = 0;
-    DepthResourceFilter watches_uav = nullptr;
-    SceneDrawRoute (*route)(ID3D12GraphicsCommandList *) = nullptr;
-    void (*recorded)(ID3D12GraphicsCommandList *, SceneDrawRoute, ID3D12Resource *) = nullptr;
+    bool (*candidate)(ID3D12GraphicsCommandList *) = nullptr;
+    void (*recorded)(ID3D12GraphicsCommandList *) = nullptr;
 };
 
 bool arm_graphics_draw_probes(DepthResourceFilter depth, SceneDrawProbe scene);

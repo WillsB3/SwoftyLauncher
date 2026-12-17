@@ -503,7 +503,7 @@ bool PassRecorder::record(const Where &w, int k)
     if (pipeline.capture.armed())
         pipeline.capture.copy(l, w.back, 1);
     transition(l, w.back, D3D12_RESOURCE_STATE_COPY_SOURCE, w.back_state);
-    if (w.hudless && w.hudless != w.back && cur != wk.orig && pipeline.fg_on.load()) {
+    if (w.hudless && w.hudless != w.back && cur != wk.orig && (w.confirmed_generated_input || pipeline.fg_on.load())) {
         const D3D12_RESOURCE_DESC hd = w.hudless->GetDesc();
         // The post-process output is a single-mip, single-sample 2D colour
         // texture. CopyResource requires matching shape and compatible formats.
