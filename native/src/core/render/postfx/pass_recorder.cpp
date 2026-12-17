@@ -503,7 +503,7 @@ bool PassRecorder::record(const Where &w, int k)
     if (pipeline.capture.armed())
         pipeline.capture.copy(l, w.back, 1);
     transition(l, w.back, D3D12_RESOURCE_STATE_COPY_SOURCE, w.back_state);
-    if (w.hudless && w.hudless != w.back && cur != wk.orig && (w.confirmed_generated_input || pipeline.fg_on.load())) {
+    if (w.hudless && w.hudless != w.back && cur != wk.orig) {
         const D3D12_RESOURCE_DESC hd = w.hudless->GetDesc();
         // The post-process output is a single-mip, single-sample 2D colour
         // texture. CopyResource requires matching shape and compatible formats.
@@ -512,6 +512,7 @@ bool PassRecorder::record(const Where &w, int k)
             view_format(hd.Format) == pipeline.frame.view) {
             transition(l, w.hudless, w.hudless_state, D3D12_RESOURCE_STATE_COPY_DEST);
             l->CopyResource(w.hudless, cur);
+            ++pipeline.report.trace.hudless_copies;
             transition(l, w.hudless, D3D12_RESOURCE_STATE_COPY_DEST, w.hudless_state);
             if (!hudless_logged)
                 swofty::log("[postfx] the game's HUD-less copy of the picture gets the passes too, for Frame Generation");
@@ -541,14 +542,13 @@ bool PassRecorder::record(const Where &w, int k)
     pipeline.report.trace.why = nullptr;
     if (++pipeline.ran_total == 1) {
         pipeline.capture.first_run(now);
-        swofty::log("[postfx] the picture now goes through %u pass(es) before the HUD, %s", s.passes,
-                    w.game ? "inside the game's list at its HUD-less step" : "in a list between the game's lists");
+        swofty::log("[postfx] the picture now goes through %u pass(es) before the HUD, %s", s.passes, w.path);
     }
     return true;
 }
 
 bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D12_RESOURCE_STATES state, ID3D12Resource *hudless,
-                               D3D12_RESOURCE_STATES hudless_state, const char *path, bool confirmed_input)
+                               D3D12_RESOURCE_STATES hudless_state, const char *path)
 {
     if (!pipeline.gpu.device && !init(back)) {
         pipeline.broken = true;
@@ -563,9 +563,8 @@ bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D1
         swofty::log("[postfx] could not record the passes' command list; post-processing is off");
         return false;
     }
-    Where w{
-        s.list, false,          back, state, hudless, hudless_state, pipeline.placement.depth_res, pipeline.placement.depth_state,
-        path,   confirmed_input};
+    Where w{s.list, false, back, state, hudless, hudless_state, pipeline.placement.depth_res, pipeline.placement.depth_state,
+            path};
     bool made = record(w, k);
     if (FAILED(s.list->Close())) {
         pipeline.broken = true;

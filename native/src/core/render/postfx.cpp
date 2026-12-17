@@ -113,12 +113,28 @@ void Pipeline::forget_scene_swapchain(void *sc)
     frame_gen_poll.invalidate();
 }
 
+void Pipeline::resize_scene_swapchain(IDXGISwapChain3 *sc)
+{
+    std::lock_guard<std::recursive_mutex> g(lock);
+    forget_scene_swapchain(sc);
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    if (FAILED(sc->GetDesc1(&desc)))
+        return;
+    // Drop only this swapchain's pending pictures before DXGI can replace its buffers.
+    for (UINT i = 0; i < desc.BufferCount; ++i) {
+        ID3D12Resource *back = nullptr;
+        if (SUCCEEDED(sc->GetBuffer(i, IID_PPV_ARGS(&back))) && back) {
+            placement.retire_back(back);
+            back->Release();
+        }
+    }
+}
+
 void Pipeline::observe_scene_swapchain(IDXGISwapChain3 *sc, const d3d12::Swapchain &known, ULONGLONG now)
 {
-    const bool wrapper = known.streamline || hud::arm_policy::ffx_loader(known.fg);
-    // A named generator or FidelityFX loader can change its output at a lifecycle event.
-    // Let its actual HUD-less transition prove the output instead of trusting a cached XML value.
-    const bool direct = known.fg.empty() && (!wrapper || !frame_gen_on(now));
+    // The wrapper can change its outputs without changing the game's backbuffer.
+    // Its actual HUD-less handoff, rather than the saved setting, decides placement.
+    const bool direct = known.fg.empty() && !known.streamline;
     auto it = scene_swapchains.find(sc);
     if (!direct && it == scene_swapchains.end())
         return;
@@ -129,7 +145,6 @@ void Pipeline::observe_scene_swapchain(IDXGISwapChain3 *sc, const d3d12::Swapcha
         entry.serial = ++next_scene_swapchain;
     entry.observed_at = now;
     entry.direct = direct;
-    entry.wrapper = wrapper;
     if (!direct)
         return;
 
@@ -158,8 +173,7 @@ bool Pipeline::scene_backbuffer_is_direct(ID3D12Resource *back)
         return false;
     const auto &entry = it->second;
     const auto now = GetTickCount64();
-    return scene_buffer_current(entry.serial, owner.serial, entry.direct, entry.observed_at, now) &&
-           (!entry.wrapper || !frame_gen_on(now));
+    return scene_buffer_current(entry.serial, owner.serial, entry.direct, entry.observed_at, now);
 }
 
 bool Pipeline::killed_now()
@@ -331,8 +345,9 @@ void Pipeline::present_fallback(IDXGISwapChain3 *sc, const d3d12::Swapchain *kno
             recorder.run_between(known->queue, shown, D3D12_RESOURCE_STATE_PRESENT, nullptr, D3D12_RESOURCE_STATE_COMMON,
                                  "at Present"))
             report.stats.at_present++;
-    } else {
-        D3D12_RESOURCE_DESC a = shown->GetDesc(), b = waiting->back->GetDesc();
+    } else if ((known->streamline || hud::arm_policy::ffx_loader(known->fg)) && waiting->desc.Width) {
+        const auto a = shown->GetDesc();
+        const auto &b = waiting->desc;
         bool same_shape = a.Width == b.Width && a.Height == b.Height && a.Format == b.Format;
         bool generating = frame_gen_on(GetTickCount64());
         if (!std::exchange(told_copied, true))
@@ -519,7 +534,7 @@ void Pipeline::setup()
             const bool armed = d3d12::arm_graphics_draw_probes(depth ? watches_depth : nullptr, probe);
             if (scene) {
                 if (armed) {
-                    d3d12::on_resize([](IDXGISwapChain3 *sc) { pipeline.forget_scene_swapchain(sc); });
+                    d3d12::on_resize([](IDXGISwapChain3 *sc) { pipeline.resize_scene_swapchain(sc); });
                     d3d12::on_swapchain_created([](const d3d12::Swapchain &sc) { pipeline.forget_scene_swapchain(sc.sc); });
                 }
                 scene_observer.store(armed, std::memory_order_relaxed);

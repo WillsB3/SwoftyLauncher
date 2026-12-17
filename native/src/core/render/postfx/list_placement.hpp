@@ -33,7 +33,7 @@ public:
         ID3D12Resource *bound_back = nullptr, *scene_back = nullptr;
         ID3D12Resource *bound_scene = nullptr;
         unsigned scene_target_serial = 0;
-        bool target_whole = false, unsafe_hudless = false;
+        bool target_whole = false, multiple_back = false, unsafe_hudless = false;
         bool hudless_closes_first = false, hudless_state_whole = false, multiple_hudless = false, back_current = false;
         std::vector<D3D12_RESOURCE_BARRIER> seen;
         std::string order;
@@ -49,6 +49,7 @@ public:
     struct BackUse {
         ID3D12Resource *back = nullptr;
         BackPlace place;
+        D3D12_RESOURCE_DESC desc{};
         ID3D12Resource *depth = nullptr;
         D3D12_RESOURCE_STATES depth_state = D3D12_RESOURCE_STATE_COMMON;
         unsigned seen = 0;
@@ -83,6 +84,7 @@ public:
     void on_reset(ID3D12GraphicsCommandList *list);
     void on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *const *lists, d3d12::ExecPlan &plan);
 
+    void retire_back(ID3D12Resource *back);
     void drop_depths(ID3D12Resource *keep, ID3D12Resource *renamed = nullptr);
     BackUse &back_use(ID3D12Resource *b);
     BackUse *waiting_back();

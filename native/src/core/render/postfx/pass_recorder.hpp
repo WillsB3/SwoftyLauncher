@@ -31,7 +31,6 @@ public:
         ID3D12Resource *depth;
         D3D12_RESOURCE_STATES depth_state;
         const char *path;
-        bool confirmed_generated_input = false;
     };
 
     explicit PassRecorder(Pipeline &owner) : pipeline(owner) {}
@@ -60,7 +59,7 @@ public:
     // The list of the core's own for a frame whose picture list ends with the back buffer still a render
     // target and draws no HUD, for one whose HUD-less step another list closed, or at Present. True when it ran.
     bool run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D12_RESOURCE_STATES state, ID3D12Resource *hudless,
-                     D3D12_RESOURCE_STATES hudless_state, const char *path, bool confirmed_input = false);
+                     D3D12_RESOURCE_STATES hudless_state, const char *path);
 
 private:
     void pack_data(Slot &s, const std::vector<int> &live, std::vector<UINT> &offsets, std::vector<UINT> &sizes,

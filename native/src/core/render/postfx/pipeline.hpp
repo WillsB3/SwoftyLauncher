@@ -61,6 +61,7 @@ public:
 
     void setup();
     void forget_scene_swapchain(void *sc);
+    void resize_scene_swapchain(IDXGISwapChain3 *sc);
     bool scene_backbuffer_is_direct(ID3D12Resource *back);
     bool frame_gen_on(ULONGLONG now);
     bool killed_now();
@@ -87,7 +88,6 @@ private:
         uint64_t serial;
         ULONGLONG observed_at = 0;
         bool direct = false;
-        bool wrapper = false;
     };
     std::unordered_map<void *, SceneSwapchain> scene_swapchains;
     uint64_t next_scene_swapchain = 0;
