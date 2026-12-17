@@ -136,6 +136,9 @@ struct DepthGeneration {
 
 Hooks hooks;
 std::atomic<bool> enabled = false;
+std::atomic<bool> scene_enabled = false;
+SceneDrawProbe scene_probe;
+std::atomic<bool> rtv_tracking{false};
 bool profile_hooks = false;
 
 #define DEPTH_PROFILE(name)                                                                                                      \
@@ -161,7 +164,8 @@ std::unordered_map<ID3D12Resource *, DepthGeneration> copies;
 // game's parallel D3D12 calls without a per-method lock.
 template <class Ret, class... Args> Ret call_original(safetyhook::InlineHook &hook, Args... args)
 {
-    if (enabled.load(std::memory_order_acquire))
+    if (enabled.load(std::memory_order_acquire) || scene_enabled.load(std::memory_order_acquire) ||
+        rtv_tracking.load(std::memory_order_acquire))
         return hook.unsafe_call<Ret>(args...);
     return hook.call<Ret>(args...);
 }
@@ -271,7 +275,11 @@ private:
 HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPTOR_HEAP_DESC *desc, REFIID iid, void **out)
 {
     const HRESULT result = call_original<HRESULT>(hooks.heap, device, desc, &iid, out);
-    if (!enabled || FAILED(result) || !out || !*out || !desc || desc->Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
+    if (FAILED(result) || !out || !*out || !desc)
+        return result;
+    const bool rtv = desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV && rtv_tracking.load(std::memory_order_acquire);
+    const bool cbv = desc->Type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV && enabled;
+    if (!rtv && !cbv)
         return result;
 
     ID3D12DescriptorHeap *heap = nullptr;
@@ -280,7 +288,9 @@ HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPT
 
     const SIZE_T begin = heap->GetCPUDescriptorHandleForHeapStart().ptr;
     const UINT stride = device->GetDescriptorHandleIncrementSize(desc->Type);
-    if (begin && stride && desc->NumDescriptors) {
+    if (rtv)
+        scene_probe.invalidate_rtvs(begin, stride, desc->NumDescriptors);
+    if (cbv && begin && stride && desc->NumDescriptors) {
         auto metadata = std::make_shared<CbvHeap>(begin, stride, desc->NumDescriptors);
         auto *lifetime = new CbvHeapLifetime(metadata);
         constexpr GUID key = {0x8310856e, 0x42fe, 0x4d21, {0x92, 0xf9, 0xb5, 0x28, 0x2b, 0xc2, 0x61, 0x83}};
@@ -400,6 +410,8 @@ void STDMETHODCALLTYPE copy_simple(ID3D12Device *device, UINT count, D3D12_CPU_D
 {
     DEPTH_PROFILE("simple descriptor copies");
     call_original<void>(hooks.copy_simple, device, count, dst, src, type);
+    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV && rtv_tracking.load(std::memory_order_acquire))
+        scene_probe.invalidate_rtvs(dst.ptr, device->GetDescriptorHandleIncrementSize(type), count);
     if (!enabled || !tracked_heap(type))
         return;
     if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
@@ -416,6 +428,11 @@ void STDMETHODCALLTYPE copy_descriptors(ID3D12Device *device, UINT nd, const D3D
 {
     DEPTH_PROFILE("descriptor ranges");
     call_original<void>(hooks.copy, device, nd, dst, ds, ns, src, ss, type);
+    if (type == D3D12_DESCRIPTOR_HEAP_TYPE_RTV && rtv_tracking.load(std::memory_order_acquire)) {
+        const auto stride = device->GetDescriptorHandleIncrementSize(type);
+        for (UINT i = 0; i < nd; ++i)
+            scene_probe.invalidate_rtvs(dst[i].ptr, stride, ds ? ds[i] : 1);
+    }
     if (!enabled || !tracked_heap(type))
         return;
     const bool cbv = type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
@@ -634,7 +651,16 @@ void STDMETHODCALLTYPE draw(ID3D12GraphicsCommandList *list, UINT v, UINT n, UIN
     DEPTH_PROFILE("direct draw dispatch");
     if (v && n)
         record_draw(list);
+    bool scene = false;
+    if (scene_enabled.load(std::memory_order_acquire) && v == 3 && n == 1 && scene_probe.candidate(list)) {
+        void *frames[16]{};
+        const auto count = RtlCaptureStackBackTrace(0, 16, frames, nullptr);
+        const auto site = reinterpret_cast<void *>(scene_probe.return_site);
+        scene = std::find(frames, frames + count, site) != frames + count;
+    }
     call_original<void>(hooks.draw, list, v, n, first, base);
+    if (scene)
+        scene_probe.recorded(list);
 }
 
 void STDMETHODCALLTYPE indexed(ID3D12GraphicsCommandList *list, UINT indices, UINT n, UINT first, INT base, UINT start)
@@ -890,7 +916,7 @@ void depth_writer_reset(ID3D12GraphicsCommandList *list)
     }
 }
 
-static bool install_depth_writer_probe(DepthResourceFilter filter)
+static bool install_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene)
 {
     char profile[8] = {};
     profile_hooks = GetEnvironmentVariableA("SWOFTY_DEPTH_WRITER_PROFILE", profile, sizeof profile) && profile[0] == '1';
@@ -910,27 +936,34 @@ static bool install_depth_writer_probe(DepthResourceFilter filter)
     desc.MipLevels = 1;
     desc.SampleDesc.Count = 1;
     desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    bool ok = SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) &&
-              SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr, IID_PPV_ARGS(&list))) &&
-              SUCCEEDED(device->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ,
-                                                        nullptr, IID_PPV_ARGS(&buffer)));
-    if (ok) {
+    bool ok =
+        SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) &&
+        SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr, IID_PPV_ARGS(&list))) &&
+        (!filter || SUCCEEDED(device->CreateCommittedResource(
+                        &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_GENERIC_READ, nullptr, IID_PPV_ARGS(&buffer))));
+    if (ok && (filter || scene.return_site)) {
+        auto **l = *reinterpret_cast<void ***>(list);
+        ok = install(hooks.draw, l[12], reinterpret_cast<void *>(&draw), "depth writer DrawInstanced");
+    }
+    if (ok && (filter || scene.invalidate_rtvs)) {
+        auto **d = *reinterpret_cast<void ***>(device);
+        ok = install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "depth writer CreateDescriptorHeap") &&
+             install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "depth writer CopyDescriptors") &&
+             install(hooks.copy_simple, d[24], reinterpret_cast<void *>(&copy_simple), "depth writer CopyDescriptorsSimple");
+    }
+    if (ok && filter) {
         auto **d = *reinterpret_cast<void ***>(device);
         auto **l = *reinterpret_cast<void ***>(list);
         auto **r = *reinterpret_cast<void ***>(buffer);
         ok =
-            install(hooks.heap, d[14], reinterpret_cast<void *>(&create_heap), "depth writer CreateDescriptorHeap") &&
             install(hooks.srv, d[18], reinterpret_cast<void *>(&create_srv), "depth writer CreateShaderResourceView") &&
             install(hooks.uav, d[19], reinterpret_cast<void *>(&create_uav), "depth writer CreateUnorderedAccessView") &&
             install(hooks.cbv, d[17], reinterpret_cast<void *>(&create_cbv), "depth writer CreateConstantBufferView") &&
             install(hooks.dsv, d[21], reinterpret_cast<void *>(&create_dsv), "depth writer CreateDepthStencilView") &&
-            install(hooks.copy, d[23], reinterpret_cast<void *>(&copy_descriptors), "depth writer CopyDescriptors") &&
-            install(hooks.copy_simple, d[24], reinterpret_cast<void *>(&copy_simple), "depth writer CopyDescriptorsSimple") &&
             install(hooks.root, d[16], reinterpret_cast<void *>(&create_root), "depth writer CreateRootSignature") &&
             install(hooks.pso, d[10], reinterpret_cast<void *>(&create_pso), "depth writer CreateGraphicsPipelineState") &&
             install(hooks.map, r[8], reinterpret_cast<void *>(&map), "depth writer Map") &&
             install(hooks.unmap, r[9], reinterpret_cast<void *>(&unmap), "depth writer Unmap") &&
-            install(hooks.draw, l[12], reinterpret_cast<void *>(&draw), "depth writer DrawInstanced") &&
             install(hooks.indexed, l[13], reinterpret_cast<void *>(&indexed), "depth writer DrawIndexedInstanced") &&
             install(hooks.indirect, l[59], reinterpret_cast<void *>(&indirect), "depth writer ExecuteIndirect") &&
             install(hooks.signature, d[41], reinterpret_cast<void *>(&create_signature), "depth writer CreateCommandSignature") &&
@@ -945,15 +978,19 @@ static bool install_depth_writer_probe(DepthResourceFilter filter)
     if (!ok)
         hooks = {};
     watched = filter;
-    enabled.store(ok, std::memory_order_release);
+    scene_probe = scene;
+    enabled.store(ok && filter, std::memory_order_release);
+    scene_enabled.store(ok && scene.return_site, std::memory_order_release);
+    rtv_tracking.store(ok && scene.invalidate_rtvs, std::memory_order_release);
     return ok;
 }
 
-bool arm_depth_writer_probe(DepthResourceFilter filter)
+bool arm_graphics_draw_probes(DepthResourceFilter filter, SceneDrawProbe scene)
 {
     static std::once_flag arm;
-    std::call_once(arm, [filter] { install_depth_writer_probe(filter); });
-    return enabled.load(std::memory_order_acquire);
+    std::call_once(arm, [filter, scene] { install_draw_probes(filter, scene); });
+    return enabled.load(std::memory_order_acquire) || scene_enabled.load(std::memory_order_acquire) ||
+           rtv_tracking.load(std::memory_order_acquire);
 }
 
 }

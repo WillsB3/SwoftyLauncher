@@ -82,8 +82,11 @@ void ListPlacement::on_setname(ID3D12Object *o, LPCWSTR name)
     }
     drop_depths(wcscmp(name, DEPTH_NAME) == 0 ? res : nullptr, res);
     bool tonemap = wcscmp(name, TONEMAP_NAME) == 0, back = wcscmp(name, BACKBUFFER_NAME) == 0;
-    if (back)
+    if (back) {
+        if (validate_rtvs)
+            back_views.watch_lifetime(res);
         back_views.named(res);
+    }
     uint8_t bits = (tonemap ? W_TONEMAP : 0) | (back ? W_BACK : 0) | (wcscmp(name, HUDLESS_NAME) == 0 ? W_HUDLESS : 0) |
                    (wcscmp(name, DEPTH_NAME) == 0 ? W_DEPTH : 0) | (wcsncmp(name, UI_PREFIX, wcslen(UI_PREFIX)) == 0 ? W_UI : 0);
     if (tonemap || back || (!diag_done && wcsstr(name, L"eaid://")))

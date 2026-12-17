@@ -8,6 +8,18 @@ namespace render::postfx {
 
 inline constexpr uint64_t PRESENT_GONE_MS = 1000;
 
+constexpr bool scene_buffer_current(uint64_t serial, uint64_t owner_serial, bool direct, uint64_t observed, uint64_t now)
+{
+    return serial == owner_serial && direct && now >= observed && now - observed < PRESENT_GONE_MS;
+}
+
+// A copy inserted before the batch can use the state of its sole whole-resource
+// transition. A later transition cannot prove the resource's pre-batch state.
+constexpr bool hudless_batch_closes(unsigned transitions, bool whole_close, bool aliases)
+{
+    return transitions == 1 && whole_close && !aliases;
+}
+
 // Whether no Present has reached the core's swapchain hooks for a second since the passes were made (started),
 // or since the last one.
 inline bool presents_gone(uint64_t now, uint64_t present_at, uint64_t started)
@@ -113,9 +125,9 @@ enum PictureEnd : uint8_t { END_NONE, END_BETWEEN, END_DEFER };
 struct PictureWait {
     bool open = false, may_defer = false;
 };
-inline PictureWait picture_wait(bool step_open, bool latch, bool game_frames)
+inline PictureWait picture_wait(bool step_open, bool latch, bool game_frames, bool closing_in_submission = false)
 {
-    return {step_open || latch, latch || (step_open && !game_frames)};
+    return {step_open || latch, latch || (step_open && (!game_frames || closing_in_submission))};
 }
 
 // Candidate HUD-less image inside one ExecuteCommandLists call. The picture and

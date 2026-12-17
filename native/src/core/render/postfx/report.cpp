@@ -38,11 +38,12 @@ void FrameReport::log_trace(unsigned frame_count, bool fg_on)
         return;
     trace_left--;
     swofty::log("[postfx] trace present=%u f=%u path=%s runs=%u passes=%u/%u view=%s flags=%s valid=%d serial=%u fg=%s "
-                "back=%p%s%s%s%s",
+                "back=%p hudless_copies=%u%s%s%s%s",
                 trace_present++, frame_count, trace.path, trace.runs, trace.ran, trace.live,
                 std::string(view_text(trace.view.kind)).c_str(), flag_text(trace.view.flags).c_str(), int(trace.view.valid),
-                trace.view.serial, fg_on ? "on" : "off", static_cast<void *>(trace.back), trace.why ? " why=" : "",
-                trace.why ? trace.why : "", trace.skipped.empty() ? "" : " skipped=", trace.skipped.c_str());
+                trace.view.serial, fg_on ? "on" : "off", static_cast<void *>(trace.back), trace.hudless_copies,
+                trace.why ? " why=" : "", trace.why ? trace.why : "",
+                trace.skipped.empty() ? "" : " skipped=", trace.skipped.c_str());
 }
 
 void FrameReport::stat_line(ULONGLONG now, bool game_frames, bool have_passes, unsigned ran_total)

@@ -116,6 +116,8 @@ void STDMETHODCALLTYPE clear_state_hook(ID3D12GraphicsCommandList *l, ID3D12Pipe
     bool known = s->known;
     forget(s, p);
     s->known = known;
+    for (int i = 0, k = subscribers.render_targets.n.load(); i < k; i++)
+        subscribers.render_targets.fns[i](l, 0, nullptr, FALSE);
 }
 
 void STDMETHODCALLTYPE pso_hook(ID3D12GraphicsCommandList *l, ID3D12PipelineState *p)

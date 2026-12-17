@@ -41,5 +41,13 @@ int main()
     check(!views.bound(200 + resources.size() - 1), "an overwritten descriptor kept its old target");
     check(views.bound(200 + resources.size() - 2) == back(resources.size() - 2),
           "clearing one view disturbed a different backbuffer");
+    views.created(back(2), {1000}, watched);
+    views.created(back(3), {1024}, watched);
+    views.created(back(4), {1048}, watched);
+    views.invalidate(1000, 24, 2);
+    views.named(back(2));
+    check(!views.bound(1000) && !views.bound(1024), "an RTV copy left stale views in the destination range");
+    check(views.bound(1048) == back(4), "an RTV copy cleared a view outside the destination range");
+    check(!views.live(back(4), views.binding(1048).lifetime), "a cached identity alone proved resource lifetime");
     std::puts("postfx backbuffer views: ok");
 }

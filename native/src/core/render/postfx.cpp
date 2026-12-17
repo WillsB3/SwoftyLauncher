@@ -73,6 +73,19 @@ void hook_reset(ID3D12GraphicsCommandList *list)
 }
 
 bool watches_depth(ID3D12Resource *resource) { return (pipeline.watched.bits(resource) & W_DEPTH) != 0; }
+bool scene_draw_candidate(ID3D12GraphicsCommandList *list)
+{
+    return pipeline.scene_requested.load(std::memory_order_relaxed) && pipeline.placement.has_current_backbuffer(list);
+}
+
+void on_scene_draw(ID3D12GraphicsCommandList *list) { pipeline.placement.on_scene_draw(list); }
+
+// Store the association on the D3D12 object itself. An address recycled by the driver cannot inherit it.
+constexpr GUID scene_owner_key{0x66c8a936, 0x7750, 0x43f9, {0xba, 0xb7, 0x3e, 0x2d, 0x43, 0x72, 0xc1, 0x40}};
+struct SceneOwner {
+    void *swapchain;
+    uint64_t serial;
+};
 
 void hook_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL single)
 {
@@ -91,6 +104,76 @@ bool Pipeline::frame_gen_on(ULONGLONG now)
     if (frame_gen_poll.due(now))
         frame_gen = hud::hardware_settings::frame_gen(frame_gen_poll.file_path()).on();
     return frame_gen;
+}
+
+void Pipeline::forget_scene_swapchain(void *sc)
+{
+    std::lock_guard<std::recursive_mutex> g(lock);
+    scene_swapchains.erase(sc);
+    frame_gen_poll.invalidate();
+}
+
+void Pipeline::resize_scene_swapchain(IDXGISwapChain3 *sc)
+{
+    std::lock_guard<std::recursive_mutex> g(lock);
+    forget_scene_swapchain(sc);
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    if (FAILED(sc->GetDesc1(&desc)))
+        return;
+    // Drop only this swapchain's pending pictures before DXGI can replace its buffers.
+    for (UINT i = 0; i < desc.BufferCount; ++i) {
+        ID3D12Resource *back = nullptr;
+        if (SUCCEEDED(sc->GetBuffer(i, IID_PPV_ARGS(&back))) && back) {
+            placement.retire_back(back);
+            back->Release();
+        }
+    }
+}
+
+void Pipeline::observe_scene_swapchain(IDXGISwapChain3 *sc, const d3d12::Swapchain &known, ULONGLONG now)
+{
+    // The wrapper can change its outputs without changing the game's backbuffer.
+    // Its actual HUD-less handoff, rather than the saved setting, decides placement.
+    const bool direct = known.fg.empty() && !known.streamline;
+    auto it = scene_swapchains.find(sc);
+    if (!direct && it == scene_swapchains.end())
+        return;
+    if (it == scene_swapchains.end())
+        it = scene_swapchains.emplace(sc, SceneSwapchain{++next_scene_swapchain}).first;
+    auto &entry = it->second;
+    if ((entry.observed_at && now - entry.observed_at >= PRESENT_GONE_MS) || entry.direct != direct)
+        entry.serial = ++next_scene_swapchain;
+    entry.observed_at = now;
+    entry.direct = direct;
+    if (!direct)
+        return;
+
+    ID3D12Resource *back = nullptr;
+    if (FAILED(sc->GetBuffer(sc->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&back))) || !back)
+        return;
+    if (watched.bits(back) & W_BACK) {
+        const SceneOwner owner{sc, entry.serial};
+        SceneOwner old{};
+        UINT size = sizeof old;
+        if (FAILED(back->GetPrivateData(scene_owner_key, &size, &old)) || size != sizeof old ||
+            old.swapchain != owner.swapchain || old.serial != owner.serial)
+            back->SetPrivateData(scene_owner_key, sizeof owner, &owner);
+    }
+    back->Release();
+}
+
+bool Pipeline::scene_backbuffer_is_direct(ID3D12Resource *back)
+{
+    SceneOwner owner{};
+    UINT size = sizeof owner;
+    if (FAILED(back->GetPrivateData(scene_owner_key, &size, &owner)) || size != sizeof owner)
+        return false;
+    const auto it = scene_swapchains.find(owner.swapchain);
+    if (it == scene_swapchains.end())
+        return false;
+    const auto &entry = it->second;
+    const auto now = GetTickCount64();
+    return scene_buffer_current(entry.serial, owner.serial, entry.direct, entry.observed_at, now);
 }
 
 bool Pipeline::killed_now()
@@ -206,6 +289,7 @@ void Pipeline::tick(ULONGLONG now)
     check_trace_file(now);
     config.poll_toggles();
     config.check_active(now, false);
+    scene_requested.store(scene_observer && !config.passes.empty(), std::memory_order_relaxed);
     rules.live_frame(now, swofty_root_dir);
     rules.frame(frontend::view::current(), now, config.active, config.plan, config.passes);
     if (now - live_at >= 250) {
@@ -261,8 +345,9 @@ void Pipeline::present_fallback(IDXGISwapChain3 *sc, const d3d12::Swapchain *kno
             recorder.run_between(known->queue, shown, D3D12_RESOURCE_STATE_PRESENT, nullptr, D3D12_RESOURCE_STATE_COMMON,
                                  "at Present"))
             report.stats.at_present++;
-    } else {
-        D3D12_RESOURCE_DESC a = shown->GetDesc(), b = waiting->back->GetDesc();
+    } else if ((known->streamline || hud::arm_policy::ffx_loader(known->fg)) && waiting->desc.Width) {
+        const auto a = shown->GetDesc();
+        const auto &b = waiting->desc;
         bool same_shape = a.Width == b.Width && a.Height == b.Height && a.Format == b.Format;
         bool generating = frame_gen_on(GetTickCount64());
         if (!std::exchange(told_copied, true))
@@ -297,10 +382,13 @@ void Pipeline::on_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, vo
     ULONGLONG now = GetTickCount64();
     present_at.store(now, std::memory_order_relaxed);
     if (broken) {
+        scene_requested.store(false, std::memory_order_relaxed);
         poll_broken_stock_lens(now);
         return;
     }
-    fg_on = !known || !known->queue || !known->fg.empty() || (known->streamline && frame_gen_on(GetTickCount64()));
+    fg_on = !known || !known->queue || !known->fg.empty() || (known->streamline && frame_gen_on(now));
+    if (placement.validate_rtvs && !config.passes.empty() && known && known->queue)
+        observe_scene_swapchain(sc, *known, now);
     std::string by = own_frames_by(known, caller);
     bool generated = !by.empty();
     report.stats.generated += generated;
@@ -436,10 +524,32 @@ void Pipeline::setup()
     const bool projection_requested =
         std::any_of(config.passes.begin(), config.passes.end(), [](const RenderPass &p) { return p.depth_projection && !p.off; });
     const bool writer_trace = GetEnvironmentVariableA("SWOFTY_DEPTH_WRITER_TRACE", v, sizeof v) && std::strcmp(v, "1") == 0;
-    if (placement.state_armed && (projection_requested || writer_trace) &&
-        runtime::running_build() == runtime::build_proof::Build::steam_1_0_145)
-        swofty::log("[depth-writer] F1 25 Steam probe %s",
-                    d3d12::arm_depth_writer_probe(watches_depth) ? "armed" : "unavailable");
+    if (placement.state_armed) {
+        const bool depth =
+            (projection_requested || writer_trace) && runtime::running_build() == runtime::build_proof::Build::steam_1_0_145;
+        const bool needs_rtvs = !config.passes.empty() || !config.effects.empty();
+        const uintptr_t scene = needs_rtvs ? swofty::api->resolve("site_Render_PostFxSceneDrawReturn") : 0;
+        if (needs_rtvs || depth) {
+            const auto invalidate_rtv = [](SIZE_T at, UINT stride, UINT count) {
+                pipeline.placement.invalidate_rtv_range(at, stride, count);
+            };
+            const auto probe =
+                d3d12::SceneDrawProbe{scene, scene_draw_candidate, on_scene_draw, needs_rtvs ? +invalidate_rtv : nullptr};
+            const bool armed = d3d12::arm_graphics_draw_probes(depth ? watches_depth : nullptr, probe);
+            placement.validate_rtvs = armed && needs_rtvs;
+            if (placement.validate_rtvs) {
+                d3d12::on_resize([](IDXGISwapChain3 *sc) { pipeline.resize_scene_swapchain(sc); });
+                d3d12::on_swapchain_created([](const d3d12::Swapchain &sc) { pipeline.forget_scene_swapchain(sc.sc); });
+            }
+            if (scene) {
+                scene_observer.store(armed, std::memory_order_relaxed);
+                scene_requested.store(armed && !config.passes.empty(), std::memory_order_relaxed);
+                swofty::log("[postfx] scene draw binding %s", armed ? "armed" : "unavailable");
+            }
+            if (depth)
+                swofty::log("[depth-writer] F1 25 Steam probe %s", armed ? "armed" : "unavailable");
+        }
+    }
     if (!d3d12::arm_swapchain())
         swofty::log("[postfx] the swapchain hooks did not arm; toggle keys, live settings and traces are off");
     swofty::log("[postfx] %zu pass(es) and %zu texture(s) wait for the game's picture%s%s", config.passes.size(),

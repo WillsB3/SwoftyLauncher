@@ -1,4 +1,5 @@
 #pragma once
+#include "core/render/d3d12/depth_writer_probe.hpp"
 #include "core/render/d3d12_hooks.hpp"
 #include "core/render/postfx/back_buffer_views.hpp"
 #include "core/render/postfx/descriptor_logic.hpp"
@@ -30,7 +31,12 @@ public:
                               depth_state = D3D12_RESOURCE_STATE_COMMON;
         ID3D12Resource *first_hudless = nullptr;
         ID3D12Resource *bound_back = nullptr, *scene_back = nullptr;
-        bool hudless_closes_first = false, hudless_state_whole = false, multiple_hudless = false;
+        ID3D12Resource *bound_scene = nullptr;
+        unsigned scene_target_serial = 0, back_target_serial = 0;
+        bool rejected_scene = false;
+        uint64_t back_lifetime = 0;
+        bool target_whole = false, first_back_in_rt = false, multiple_back = false, unsafe_hudless = false;
+        bool hudless_closes_first = false, hudless_state_whole = false, multiple_hudless = false, back_current = false;
         std::vector<D3D12_RESOURCE_BARRIER> seen;
         std::string order;
     };
@@ -45,6 +51,7 @@ public:
     struct BackUse {
         ID3D12Resource *back = nullptr;
         BackPlace place;
+        D3D12_RESOURCE_DESC desc{};
         ID3D12Resource *depth = nullptr;
         D3D12_RESOURCE_STATES depth_state = D3D12_RESOURCE_STATE_COMMON;
         unsigned seen = 0;
@@ -73,10 +80,15 @@ public:
     void on_setname(ID3D12Object *o, LPCWSTR name);
     void on_create_rtv(ID3D12Resource *res, D3D12_CPU_DESCRIPTOR_HANDLE at);
     void on_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL);
+    bool has_current_backbuffer(ID3D12GraphicsCommandList *list);
+    void invalidate_rtv_range(SIZE_T at, UINT stride, UINT count) { back_views.invalidate(at, stride, count); }
+    bool validate_rtvs = false;
+    void on_scene_draw(ID3D12GraphicsCommandList *list);
     bool on_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_BARRIER *barriers);
     void on_reset(ID3D12GraphicsCommandList *list);
     void on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *const *lists, d3d12::ExecPlan &plan);
 
+    void retire_back(ID3D12Resource *back);
     void drop_depths(ID3D12Resource *keep, ID3D12Resource *renamed = nullptr);
     BackUse &back_use(ID3D12Resource *b);
     BackUse *waiting_back();
@@ -90,6 +102,11 @@ private:
     void unmark(ID3D12GraphicsCommandList *list);
     Mark *absorb(ID3D12GraphicsCommandList *list, Mark *m);
     ID3D12Resource *bound_back(ID3D12GraphicsCommandList *list, const Mark *mark);
+    unsigned target_serial(ID3D12GraphicsCommandList *list, const Mark *mark);
+    bool live_bound_back(ID3D12GraphicsCommandList *list, const Mark *mark, ID3D12Resource *back);
+    static bool back_in_rt(const Mark *mark, const ID3D12Resource *back);
+    bool later_closes_picture(const SubmittedPicture &picture, UINT count, ID3D12CommandList *const *lists) const;
+    bool record_scene(ID3D12GraphicsCommandList *list, Mark &mark, ID3D12Resource *back, ID3D12Resource *hudless);
     bool mark_aside(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_BARRIER *barriers, bool depth);
 
     Pipeline &pipeline;

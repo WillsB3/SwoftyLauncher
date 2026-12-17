@@ -706,6 +706,18 @@ int main()
     CHECK(!presents_gone(20500, 20000, 10000) && presents_gone(21000, 20000, 10000));
     CHECK(!presents_gone(9000, 0, 10000) && !presents_gone(5000, 20000, 10000));
 
+    CHECK(!picture_wait(true, false, true).may_defer);
+    CHECK(picture_wait(true, false, true, true).may_defer);
+    CHECK(!picture_wait(false, false, true, true).may_defer);
+    CHECK(hudless_batch_closes(1, true, false));
+    CHECK(!hudless_batch_closes(0, false, false));
+    CHECK(!hudless_batch_closes(2, true, false));
+    CHECK(!hudless_batch_closes(1, false, false));
+    CHECK(!hudless_batch_closes(1, true, true));
+    CHECK(scene_buffer_current(7, 7, true, 2000, 2001));
+    CHECK(!scene_buffer_current(7, 6, true, 2000, 2001));
+    CHECK(!scene_buffer_current(7, 7, false, 2000, 2001));
+    CHECK(!scene_buffer_current(7, 7, true, 2000, 3000));
     CHECK(presents_own_frames("libxess_fg.dll") && presents_own_frames("LibXeSS_FG.DLL"));
     CHECK(presents_own_frames("libxess_fg.dll (calls Present)") && presents_own_frames("C:\\game\\libxess_fg.dll"));
     CHECK(!presents_own_frames("") && !presents_own_frames("amd_fidelityfx_dx12.dll") && !presents_own_frames("sl.dlss_g.dll") &&

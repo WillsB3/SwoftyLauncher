@@ -27,7 +27,7 @@ public:
         const char *path = "none", *why = nullptr;
         Idle tried = IDLE_NONE;
         bool picture = false;
-        unsigned runs = 0, ran = 0, live = 0;
+        unsigned runs = 0, ran = 0, live = 0, hudless_copies = 0;
         std::string skipped;
         ID3D12Resource *back = nullptr;
         frontend::view::State view;
