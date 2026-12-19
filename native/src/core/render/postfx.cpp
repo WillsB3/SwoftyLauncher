@@ -12,11 +12,13 @@
 #include <swofty/mixin.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <memory>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 #include "live_spray_readback.inl"
 
@@ -68,6 +70,7 @@ bool hook_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_
 void hook_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *const *lists, d3d12::ExecPlan &plan)
 {
     pipeline.placement.on_exec(q, n, lists, plan);
+    openvr_probe::observe_exec(q, n, lists, plan);
 }
 
 void hook_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, void *caller)
@@ -79,6 +82,7 @@ void hook_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, void *call
 
 void hook_reset(ID3D12GraphicsCommandList *list)
 {
+    openvr_probe::observe_reset(list);
     d3d12::depth_writer_reset(list);
     pipeline.placement.on_reset(list);
 }
