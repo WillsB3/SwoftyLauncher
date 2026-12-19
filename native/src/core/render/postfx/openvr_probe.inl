@@ -51,6 +51,26 @@ std::unique_ptr<Pipeline> film_pipeline;
 using FilmProvider = uint32_t (*)(const void *, int, void *, uint32_t);
 std::atomic<FilmProvider> film_provider{nullptr};
 std::atomic<bool> film_active{false};
+struct StagedFilm {
+    ID3D12Resource *picture = nullptr;
+    ID3D12Resource *eye_resource = nullptr;
+    ID3D12CommandQueue *queue = nullptr;
+    uint64_t serial = 0;
+    uint64_t generation = 0;
+    uint32_t triangles = 0;
+};
+StagedFilm staged_film[2];
+uint64_t film_pair_serial = UINT64_MAX;
+bool film_pair_valid = false;
+struct FilmReadback {
+    PassRecorder::Readback gpu;
+    uint64_t serial = 0;
+    UINT width = 0, height = 0;
+};
+std::wstring film_readback_dir;
+FilmReadback film_readbacks[2][3];
+unsigned film_capture_count = 0, film_capture_index = 0;
+uint64_t film_capture_serial = 0, last_film_capture = 0;
 ID3D12CommandQueue *eye_queue = nullptr;
 EyeGeometry eye_geometry[2]{};
 float reference_x = 0, reference_y = 0;
@@ -262,6 +282,56 @@ void refresh_geometry()
     geometry_valid = valid;
 }
 
+PassRecorder::Readback *prepare_film_readback(int eye, ID3D12Resource *resource, uint64_t serial)
+{
+    if (film_readback_dir.empty() || film_capture_serial != serial || !eye_pipeline->gpu.device)
+        return nullptr;
+    auto &shot = film_readbacks[eye][film_capture_index];
+    if (shot.gpu.buffer || shot.serial)
+        return nullptr;
+    const auto desc = resource->GetDesc();
+    UINT64 size = 0;
+    eye_pipeline->gpu.device->GetCopyableFootprints(&desc, 0, 1, 0, &shot.gpu.layout, nullptr, nullptr, &size);
+    shot.gpu.buffer = eye_pipeline->gpu.buffer(D3D12_HEAP_TYPE_READBACK, size, D3D12_RESOURCE_STATE_COPY_DEST);
+    if (!shot.gpu.buffer)
+        return nullptr;
+    shot.serial = serial;
+    shot.width = UINT(desc.Width);
+    shot.height = desc.Height;
+    return &shot.gpu;
+}
+
+void land_film_readbacks()
+{
+    if (film_readback_dir.empty() || film_active.load(std::memory_order_acquire))
+        return;
+    for (int eye = 0; eye < 2; ++eye) {
+        for (auto &shot : film_readbacks[eye]) {
+            auto &gpu = shot.gpu;
+            if (!gpu.buffer || !gpu.fence || gpu.fence->GetCompletedValue() < gpu.fence_value)
+                continue;
+            uint8_t *mapped = nullptr;
+            if (SUCCEEDED(gpu.buffer->Map(0, nullptr, reinterpret_cast<void **>(&mapped)))) {
+                std::string ppm = "P6\n" + std::to_string(shot.width) + " " + std::to_string(shot.height) + "\n255\n";
+                const size_t header = ppm.size();
+                ppm.resize(header + size_t(shot.width) * shot.height * 3);
+                for (UINT y = 0; y < shot.height; ++y) {
+                    const auto *row = mapped + gpu.layout.Offset + size_t(y) * gpu.layout.Footprint.RowPitch;
+                    for (UINT x = 0; x < shot.width; ++x)
+                        std::memcpy(ppm.data() + header + (size_t(y) * shot.width + x) * 3, row + x * 4, 3);
+                }
+                const D3D12_RANGE none{0, 0};
+                gpu.buffer->Unmap(0, &none);
+                const auto path = film_readback_dir + L"\\film-" + std::to_wstring(shot.serial) + L"-" +
+                                  (eye == 0 ? L"left.ppm" : L"right.ppm");
+                swofty::log("[vr-film-readback] n=%llu eye=%d saved=%d", static_cast<unsigned long long>(shot.serial), eye,
+                            runtime::write_file(path, ppm));
+            }
+            release(gpu.buffer);
+        }
+    }
+}
+
 void draw_eye_resource(uint64_t n, int eye, ID3D12Resource *resource, ID3D12CommandQueue *queue, const char *route)
 {
     if (!eye_effect || !cockpit() || !eligible_resource(resource) || !queue ||
@@ -284,6 +354,7 @@ void draw_eye_resource(uint64_t n, int eye, ID3D12Resource *resource, ID3D12Comm
     if (eye_queue && eye_queue != queue)
         return;
     eye_queue = queue;
+    land_film_readbacks();
     if (!render_eye)
         refresh_geometry();
     unsigned data_bytes = 0;
@@ -309,11 +380,30 @@ void draw_eye_resource(uint64_t n, int eye, ID3D12Resource *resource, ID3D12Comm
     eye_pipeline->frame_count = pipeline.frame_count;
     eye_pipeline->fg_on.store(false);
     eye_pipeline->report.trace = FrameReport::Trace{};
+    if (film_pair_serial != n) {
+        film_pair_serial = n;
+        film_pair_valid = staged_film[0].serial == n && staged_film[1].serial == n &&
+                          staged_film[0].generation != staged_film[1].generation && staged_film[0].queue == queue &&
+                          staged_film[1].queue == queue &&
+                          staged_film[0].eye_resource == eye_resources[0].load(std::memory_order_relaxed) &&
+                          staged_film[1].eye_resource == eye_resources[1].load(std::memory_order_relaxed);
+        if (render_film && (staged_film[0].serial == n || staged_film[1].serial == n))
+            swofty::log("[vr-film-pair] n=%llu ready=%d", static_cast<unsigned long long>(n), film_pair_valid);
+        if (film_pair_valid && !film_readback_dir.empty() && film_capture_count < 3 && n >= last_film_capture + 6 &&
+            std::min(staged_film[0].triangles, staged_film[1].triangles) >= 64) {
+            film_capture_index = film_capture_count++;
+            film_capture_serial = last_film_capture = n;
+        }
+    }
+    auto *film_picture = film_pair_valid ? staged_film[eye].picture : nullptr;
+    auto *readback = film_picture ? prepare_film_readback(eye, resource, n) : nullptr;
     const bool drawn = eye_pipeline->recorder.run_between(queue, resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
-                                                          D3D12_RESOURCE_STATE_COMMON, route);
-    swofty::log("[vr-eye-postfx] n=%llu eye=%d drawn=%d resource=%p passes=%u data_bytes=%u queue=%p route=%s",
+                                                          D3D12_RESOURCE_STATE_COMMON, route, film_picture, nullptr, readback);
+    if (!drawn && readback)
+        release(readback->buffer);
+    swofty::log("[vr-eye-postfx] n=%llu eye=%d drawn=%d resource=%p passes=%u data_bytes=%u queue=%p route=%s film=%d",
                 static_cast<unsigned long long>(n), eye, drawn, static_cast<void *>(resource), eye_pipeline->report.trace.ran,
-                data_bytes, static_cast<void *>(queue), route);
+                data_bytes, static_cast<void *>(queue), route, film_picture && drawn);
     if (render_eye)
         swofty::log("[vr-eye-depth-observed] n=%llu eye=%d depth=%p state=%x", static_cast<unsigned long long>(n), eye,
                     static_cast<void *>(pipeline.placement.depth_res), unsigned(pipeline.placement.depth_state));
@@ -361,13 +451,30 @@ void draw_eye_film(uint64_t serial, const ReadyEye &ready, const DepthMark &dept
     if (!size || size > bytes.size())
         return;
     std::lock_guard<std::recursive_mutex> hold(pipeline.lock);
-    if (pipeline.config.shaders_off || pipeline.broken || pipeline.killed_now())
+    if (pipeline.config.shaders_off || pipeline.broken || pipeline.killed_now() || eye_queue != queue)
         return;
     if (!film_pipeline) {
         film_pipeline = std::make_unique<Pipeline>();
         film_pipeline->broken = !prepare_eye_pipeline(*film_pipeline, true);
     }
     if (film_pipeline->broken)
+        return;
+    if (!film_pipeline->gpu.device && !film_pipeline->recorder.init(ready.resource)) {
+        film_pipeline->broken = true;
+        return;
+    }
+    auto &stage = staged_film[ready.eye];
+    stage.serial = 0;
+    if (stage.picture) {
+        const auto desc = stage.picture->GetDesc();
+        if (desc.Width != eye_desc.Width || desc.Height != eye_desc.Height || desc.Format != view_format(eye_desc.Format)) {
+            film_pipeline->retired.retire({stage.picture}, pipeline.frame_count);
+            stage.picture = nullptr;
+        }
+    }
+    if (!stage.picture)
+        stage.picture = film_pipeline->gpu.texture(UINT(eye_desc.Width), eye_desc.Height, view_format(eye_desc.Format), false);
+    if (!stage.picture)
         return;
     auto &pass = film_pipeline->config.passes.front();
     const auto primary = std::find_if(pipeline.config.passes.begin(), pipeline.config.passes.end(),
@@ -384,12 +491,19 @@ void draw_eye_film(uint64_t serial, const ReadyEye &ready, const DepthMark &dept
     film_pipeline->report.trace = FrameReport::Trace{};
     postfx::hold(film_pipeline->placement.depth_res, depth.resource);
     film_pipeline->placement.depth_state = depth.state;
-    const bool drawn =
-        film_pipeline->recorder.run_between(queue, ready.resource, ready.state, nullptr, D3D12_RESOURCE_STATE_COMMON, "vr-film");
+    const bool drawn = film_pipeline->recorder.run_between(queue, ready.resource, ready.state, nullptr,
+                                                           D3D12_RESOURCE_STATE_COMMON, "vr-film", nullptr, stage.picture);
     postfx::hold(film_pipeline->placement.depth_res, nullptr);
     uint32_t triangles = 0;
     if (size >= sizeof(triangles))
         std::memcpy(&triangles, bytes.data(), sizeof(triangles));
+    if (drawn) {
+        stage.eye_resource = ready.resource;
+        stage.queue = queue;
+        stage.generation = camera.generation;
+        stage.serial = serial;
+        stage.triangles = triangles;
+    }
     swofty::log("[vr-film] n=%llu eye=%d drawn=%d bytes=%u triangles=%u generation=%llu state=%x camera=%.5f,%.5f,%.5f",
                 static_cast<unsigned long long>(serial), ready.eye, drawn, size, triangles,
                 static_cast<unsigned long long>(camera.generation), unsigned(ready.state), camera.camera_to_world[12],
@@ -673,6 +787,13 @@ void setup()
     render_eye = GetEnvironmentVariableA("SWOFTY_VR_RENDER_QUEUE_POSTFX", value, sizeof value) && value[0] == '1';
     trace_depth = GetEnvironmentVariableA("SWOFTY_VR_FILM_DEPTH_TRACE", value, sizeof value) && value[0] == '1';
     render_film = render_eye && GetEnvironmentVariableA("SWOFTY_VR_FILM", value, sizeof value) && value[0] == '1';
+    wchar_t directory[1024];
+    const DWORD directory_len = GetEnvironmentVariableW(L"SWOFTY_VR_FILM_READBACK", directory, DWORD(std::size(directory)));
+    if (render_film && directory_len && directory_len < std::size(directory)) {
+        const DWORD attributes = GetFileAttributesW(directory);
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY))
+            film_readback_dir = directory;
+    }
     eye_effect |= render_eye;
     enabled |= eye_effect || mirror_fix;
     if (!enabled)
