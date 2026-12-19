@@ -45,7 +45,12 @@ bool mirror_fix = false;
 bool stereo_fit = false;
 bool render_eye = false;
 bool trace_depth = false;
+bool render_film = false;
 std::unique_ptr<Pipeline> eye_pipeline;
+std::unique_ptr<Pipeline> film_pipeline;
+using FilmProvider = uint32_t (*)(const void *, int, void *, uint32_t);
+std::atomic<FilmProvider> film_provider{nullptr};
+std::atomic<bool> film_active{false};
 ID3D12CommandQueue *eye_queue = nullptr;
 EyeGeometry eye_geometry[2]{};
 float reference_x = 0, reference_y = 0;
@@ -54,6 +59,7 @@ bool geometry_valid = false;
 struct ReadyEye {
     ID3D12Resource *resource = nullptr;
     int eye = -1;
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 };
 std::mutex ready_lock;
 std::unordered_map<ID3D12GraphicsCommandList *, std::array<ReadyEye, 2>> ready_lists;
@@ -116,17 +122,18 @@ bool eye_pass(const RenderPass &pass, const ShaderConfig &config)
     return true;
 }
 
-bool prepare_eye_pipeline()
+bool prepare_eye_pipeline(Pipeline &target, bool film_only = false)
 {
-    eye_pipeline = std::make_unique<Pipeline>();
-    auto &config = eye_pipeline->config;
+    auto &config = target.config;
     if (!config.load_passes())
         return false;
     std::vector<RenderPass> passes;
     std::vector<PassTexture> textures;
     std::vector<int> remap(config.textures.size(), -1);
     for (auto &pass : config.passes) {
-        if (!eye_pass(pass, config))
+        const bool film = pass.addon_id == "wills.helmet-overlay" && pass.name == "tear-off-film" && pass.depth_projection &&
+                          pass.inst < 0 && pass.output < 0 && pass.n_inputs == 0;
+        if (film_only ? !film : !eye_pass(pass, config))
             continue;
         for (int &input : pass.inputs) {
             if (input == IN_NONE)
@@ -265,9 +272,12 @@ void draw_eye_resource(uint64_t n, int eye, ID3D12Resource *resource, ID3D12Comm
     std::lock_guard<std::recursive_mutex> hold(pipeline.lock);
     if (pipeline.config.shaders_off || pipeline.broken || pipeline.killed_now())
         return;
-    if (!eye_pipeline && !prepare_eye_pipeline()) {
-        eye_pipeline->broken = true;
-        swofty::log("[vr-eye-postfx] could not prepare eye passes");
+    if (!eye_pipeline) {
+        eye_pipeline = std::make_unique<Pipeline>();
+        if (!prepare_eye_pipeline(*eye_pipeline)) {
+            eye_pipeline->broken = true;
+            swofty::log("[vr-eye-postfx] could not prepare eye passes");
+        }
     }
     if (eye_pipeline->broken)
         return;
@@ -307,6 +317,83 @@ void draw_eye_resource(uint64_t n, int eye, ID3D12Resource *resource, ID3D12Comm
     if (render_eye)
         swofty::log("[vr-eye-depth-observed] n=%llu eye=%d depth=%p state=%x", static_cast<unsigned long long>(n), eye,
                     static_cast<void *>(pipeline.placement.depth_res), unsigned(pipeline.placement.depth_state));
+}
+
+void observe_film_provider(HMODULE module, uint32_t size)
+{
+    if (!render_film)
+        return;
+    if (auto provider = reinterpret_cast<FilmProvider>(GetProcAddress(module, "WillsTearOffFilmEyeView"))) {
+        film_provider.store(provider, std::memory_order_release);
+        film_active.store(size != 0, std::memory_order_release);
+    }
+}
+
+void draw_eye_film(uint64_t serial, const ReadyEye &ready, const DepthMark &depth, ID3D12CommandQueue *queue)
+{
+    if (!render_film || !film_active.load(std::memory_order_acquire) || !cockpit() || !depth.resource || depth.ambiguous ||
+        (depth.state & (D3D12_RESOURCE_STATE_DEPTH_WRITE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)) == 0 ||
+        !eye_supported[ready.eye].load(std::memory_order_relaxed) ||
+        ready.resource != eye_resources[ready.eye].load(std::memory_order_relaxed) ||
+        (ready.state != D3D12_RESOURCE_STATE_COPY_DEST && ready.state != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE))
+        return;
+    const auto eye_desc = ready.resource->GetDesc();
+    const auto depth_desc = depth.resource->GetDesc();
+    if (eye_desc.Width != depth_desc.Width || eye_desc.Height != depth_desc.Height || depth_desc.SampleDesc.Count != 1 ||
+        depth_view(depth_desc.Format) == DXGI_FORMAT_UNKNOWN || (depth_desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE))
+        return;
+    d3d12::DepthEyeCamera camera;
+    if (!d3d12::depth_writer_eye_camera(queue, depth.resource, camera)) {
+        swofty::log("[vr-film] n=%llu eye=%d skipped=unproven-camera", static_cast<unsigned long long>(serial), ready.eye);
+        return;
+    }
+    const auto provider = film_provider.load(std::memory_order_acquire);
+    HMODULE module = nullptr;
+    if (!provider || !GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(provider), &module))
+        return;
+    std::array<unsigned char, 0x130> descriptor{};
+    std::memcpy(descriptor.data() + 0x70, camera.projection.data(), sizeof(camera.projection));
+    std::memcpy(descriptor.data() + 0xb0, camera.world_to_camera.data(), sizeof(camera.world_to_camera));
+    std::memcpy(descriptor.data() + 0xf0, camera.camera_to_world.data(), sizeof(camera.camera_to_world));
+    std::array<unsigned char, DATA_MAX> bytes;
+    const uint32_t size = provider(descriptor.data(), 0, bytes.data(), uint32_t(bytes.size()));
+    FreeLibrary(module);
+    if (!size || size > bytes.size())
+        return;
+    std::lock_guard<std::recursive_mutex> hold(pipeline.lock);
+    if (pipeline.config.shaders_off || pipeline.broken || pipeline.killed_now())
+        return;
+    if (!film_pipeline) {
+        film_pipeline = std::make_unique<Pipeline>();
+        film_pipeline->broken = !prepare_eye_pipeline(*film_pipeline, true);
+    }
+    if (film_pipeline->broken)
+        return;
+    auto &pass = film_pipeline->config.passes.front();
+    const auto primary = std::find_if(pipeline.config.passes.begin(), pipeline.config.passes.end(),
+                                      [&](const RenderPass &p) { return p.addon_id == pass.addon_id && p.name == pass.name; });
+    pass.on = primary != pipeline.config.passes.end() && primary->on && !primary->off && !primary->ruled_off &&
+              !pipeline.config.addon_off(pass.addon_id);
+    if (!pass.on)
+        return;
+    std::copy_n(primary->options, SLOTS, pass.options);
+    film_pipeline->recorder.pass_data.set(DataStore::key(pass.addon_id, pass.name), bytes.data(), size);
+    film_pipeline->recorder.any_data.store(true);
+    film_pipeline->frame_count = pipeline.frame_count;
+    film_pipeline->fg_on.store(false);
+    film_pipeline->report.trace = FrameReport::Trace{};
+    postfx::hold(film_pipeline->placement.depth_res, depth.resource);
+    film_pipeline->placement.depth_state = depth.state;
+    const bool drawn =
+        film_pipeline->recorder.run_between(queue, ready.resource, ready.state, nullptr, D3D12_RESOURCE_STATE_COMMON, "vr-film");
+    postfx::hold(film_pipeline->placement.depth_res, nullptr);
+    uint32_t triangles = 0;
+    if (size >= sizeof(triangles))
+        std::memcpy(&triangles, bytes.data(), sizeof(triangles));
+    swofty::log("[vr-film] n=%llu eye=%d drawn=%d bytes=%u triangles=%u generation=%llu state=%x camera=%.5f,%.5f,%.5f",
+                static_cast<unsigned long long>(serial), ready.eye, drawn, size, triangles,
+                static_cast<unsigned long long>(camera.generation), unsigned(ready.state), camera.camera_to_world[12],
+                camera.camera_to_world[13], camera.camera_to_world[14]);
 }
 
 void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const TextureBounds *bounds, uint32_t flags)
@@ -391,7 +478,7 @@ void observe_barriers(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOU
         const bool eye = b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ||
                          b.Transition.pResource == eye_resources[1].load(std::memory_order_relaxed);
         const uint8_t watched = pipeline.watched.bits(b.Transition.pResource);
-        if (trace_depth && (watched & W_DEPTH)) {
+        if ((trace_depth || render_film) && (watched & W_DEPTH)) {
             std::lock_guard<std::mutex> lock(ready_lock);
             auto &mark = depth_lists[list];
             mark.ambiguous |= (mark.resource && mark.resource != b.Transition.pResource) ||
@@ -403,6 +490,17 @@ void observe_barriers(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOU
         if (render_eye && eye) {
             const int index = b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ? 0 : 1;
             std::lock_guard<std::mutex> lock(ready_lock);
+            if (auto copy = eye_copy_lists.find(list); copy != eye_copy_lists.end()) {
+                auto &mark = copy->second[index];
+                if (mark.resource) {
+                    if (b.Flags != D3D12_RESOURCE_BARRIER_FLAG_NONE ||
+                        b.Transition.Subresource != D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES ||
+                        mark.state != b.Transition.StateBefore)
+                        mark = {};
+                    else
+                        mark.state = b.Transition.StateAfter;
+                }
+            }
             // Only the game's COPY_DEST -> shader-read handoff completes a new eye image.
             // SteamVR's own later COPY_SOURCE transitions are deliberately excluded.
             if (eye_supported[index].load(std::memory_order_relaxed) &&
@@ -452,22 +550,30 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
             auto &mark = found->second;
             if (depth.resource && depth.resource != mark.resource)
                 mark.ambiguous = true;
+            mark.ambiguous |= depth.ambiguous;
             depth = mark;
             depth_lists.erase(found);
         }
         if (auto copy = eye_copy_lists.find(list); copy != eye_copy_lists.end()) {
             if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
                 for (const auto &ready : copy->second) {
-                    if (!ready.resource || eye_copy_samples[ready.eye] >= 5)
+                    if (!ready.resource)
                         continue;
-                    ++eye_copy_samples[ready.eye];
-                    plan.after(i, [ready, depth, list](ID3D12CommandQueue *q) {
+                    const bool trace_copy = trace_depth && eye_copy_samples[ready.eye] < 5;
+                    if (!trace_copy && (!render_film || !film_active.load(std::memory_order_acquire)))
+                        continue;
+                    if (trace_copy)
+                        ++eye_copy_samples[ready.eye];
+                    plan.after(i, [ready, depth, list, trace_copy](ID3D12CommandQueue *q) {
                         const auto serial = submits.load(std::memory_order_relaxed);
-                        swofty::log("[vr-depth-copy] n=%llu eye=%d list=%p resource=%p state=%x ambiguous=%d",
-                                    static_cast<unsigned long long>(serial), ready.eye, static_cast<void *>(list),
-                                    static_cast<void *>(depth.resource), unsigned(depth.state), depth.ambiguous);
-                        if (depth.resource && !depth.ambiguous)
-                            d3d12::depth_writer_trace_eye(q, depth.resource, ready.eye, serial, true);
+                        if (trace_copy) {
+                            swofty::log("[vr-depth-copy] n=%llu eye=%d list=%p resource=%p state=%x ambiguous=%d",
+                                        static_cast<unsigned long long>(serial), ready.eye, static_cast<void *>(list),
+                                        static_cast<void *>(depth.resource), unsigned(depth.state), depth.ambiguous);
+                            if (depth.resource && !depth.ambiguous)
+                                d3d12::depth_writer_trace_eye(q, depth.resource, ready.eye, serial, true);
+                        }
+                        draw_eye_film(serial, ready, depth, q);
                     });
                 }
             }
@@ -498,8 +604,8 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
     }
 }
 
-void observe_copy(ID3D12GraphicsCommandList *list, const D3D12_TEXTURE_COPY_LOCATION *dst, UINT, UINT, UINT,
-                  const D3D12_TEXTURE_COPY_LOCATION *src, const D3D12_BOX *)
+void observe_copy(ID3D12GraphicsCommandList *list, const D3D12_TEXTURE_COPY_LOCATION *dst, UINT x, UINT y, UINT z,
+                  const D3D12_TEXTURE_COPY_LOCATION *src, const D3D12_BOX *box)
 {
     if (!enabled || !submits.load(std::memory_order_relaxed) || !cockpit() || !dst || !src || !dst->pResource || !src->pResource)
         return;
@@ -511,13 +617,19 @@ void observe_copy(ID3D12GraphicsCommandList *list, const D3D12_TEXTURE_COPY_LOCA
         return;
     const auto source = src->pResource->GetDesc();
     const auto dest = dst->pResource->GetDesc();
-    if (trace_depth && source.Width == dest.Width && source.Height == dest.Height) {
+    const bool full_copy = !x && !y && !z && dst->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX &&
+                           src->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && !dst->SubresourceIndex &&
+                           !src->SubresourceIndex &&
+                           (!box || (!box->left && !box->top && !box->front && box->right == source.Width &&
+                                     box->bottom == source.Height && box->back == 1)) &&
+                           source.Width == dest.Width && source.Height == dest.Height;
+    if ((trace_depth || render_film) && full_copy) {
         for (int eye = 0; eye < 2; ++eye) {
             if (dst->pResource != eye_resources[eye].load(std::memory_order_relaxed))
                 continue;
             std::lock_guard<std::mutex> lock(ready_lock);
-            if (eye_copy_samples[eye] < 5)
-                eye_copy_lists[list][eye] = {dst->pResource, eye};
+            if ((trace_depth && eye_copy_samples[eye] < 5) || (render_film && film_active.load(std::memory_order_acquire)))
+                eye_copy_lists[list][eye] = {dst->pResource, eye, D3D12_RESOURCE_STATE_COPY_DEST};
         }
     }
     swofty::log("[vr-copy] n=%llu list=%p src=%p dst=%p source=%llux%u/%d dest=%llux%u/%d source_watch=%x dest_watch=%x",
@@ -560,6 +672,7 @@ void setup()
     stereo_fit = GetEnvironmentVariableA("SWOFTY_VR_STEREO_FIT", value, sizeof value) && value[0] == '1';
     render_eye = GetEnvironmentVariableA("SWOFTY_VR_RENDER_QUEUE_POSTFX", value, sizeof value) && value[0] == '1';
     trace_depth = GetEnvironmentVariableA("SWOFTY_VR_FILM_DEPTH_TRACE", value, sizeof value) && value[0] == '1';
+    render_film = render_eye && GetEnvironmentVariableA("SWOFTY_VR_FILM", value, sizeof value) && value[0] == '1';
     eye_effect |= render_eye;
     enabled |= eye_effect || mirror_fix;
     if (!enabled)
