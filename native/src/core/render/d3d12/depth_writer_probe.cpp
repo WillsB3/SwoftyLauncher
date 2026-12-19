@@ -122,6 +122,7 @@ struct DepthGeneration {
     bool unknown = true;
     std::optional<Coefficients> projection;
     std::vector<float> scene_snapshot;
+    uint64_t previous_clear = 0;
 
     void add(ID3D12CommandQueue *writer_queue, const Writes &writes, const WriteProjection &observed)
     {
@@ -852,7 +853,9 @@ void depth_writer_submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandLis
             }
             auto &state = generations[event.depth];
             if (event.kind == EventKind::clear) {
+                const auto previous = state.queue == queue && !state.unknown && state.projection ? state.clear_submit : 0;
                 state = {queue, batch, false, {}};
+                state.previous_clear = previous;
             } else if (event.kind == EventKind::writes) {
                 const auto &w = event.writes;
                 WriteProjection observed;
@@ -930,7 +933,8 @@ void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, in
     }
 }
 
-bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, DepthEyeCamera &camera)
+bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, ID3D12Resource *snapshot, DepthEyeCamera &camera,
+                             bool &copied)
 {
     std::lock_guard lock(mutex);
     const auto it = generations.find(depth);
@@ -940,14 +944,24 @@ bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, D
                         it == generations.end() ? 0ull : static_cast<unsigned long long>(it->second.clear_submit), reason);
         return false;
     };
-    if (it == generations.end() || it->second.queue != queue || it->second.unknown || !it->second.projection ||
-        it->second.scene_snapshot.size() < 640 / sizeof(float))
-        return reject(it == generations.end()     ? "missing-generation"
-                      : it->second.queue != queue ? "queue"
-                      : it->second.unknown        ? "unknown-writer"
-                      : !it->second.projection    ? "missing-projection"
-                                                  : "missing-camera");
-    const auto &state = it->second;
+    copied = false;
+    if (it == generations.end() || it->second.queue != queue || it->second.unknown)
+        return reject(it == generations.end() ? "missing-generation" : it->second.queue != queue ? "queue" : "unknown-writer");
+    const DepthGeneration *selected = &it->second;
+    // The next eye can clear the live buffer before the previous eye's colour
+    // copy finishes. Only accept the saved depth of the immediately preceding
+    // proven generation, before any writes to the new generation.
+    if (!selected->projection && snapshot && selected->previous_clear) {
+        const auto saved = copies.find(snapshot);
+        if (saved != copies.end() && saved->second.queue == queue && !saved->second.unknown &&
+            saved->second.clear_submit == selected->previous_clear && saved->second.projection) {
+            selected = &saved->second;
+            copied = true;
+        }
+    }
+    const auto &state = *selected;
+    if (!state.projection || state.scene_snapshot.size() < 640 / sizeof(float))
+        return reject(!state.projection ? "missing-projection" : "missing-camera");
     const auto &scene = state.scene_snapshot;
     std::copy_n(scene.data() + 448 / sizeof(float), 16, camera.world_to_camera.begin());
     std::copy_n(scene.data() + 512 / sizeof(float), 16, camera.camera_to_world.begin());
