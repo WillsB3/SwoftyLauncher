@@ -31,6 +31,7 @@ std::atomic<ID3D12CommandQueue *> eye_queues[2]{};
 std::atomic<ULONGLONG> interface_checked{0};
 bool enabled = false;
 bool eye_effect = false;
+bool mirror_fix = false;
 std::unique_ptr<Pipeline> eye_pipeline;
 ID3D12CommandQueue *eye_queue = nullptr;
 
@@ -178,11 +179,18 @@ void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const Text
                 eye, drawn, static_cast<void *>(image.resource), eye_pipeline->report.trace.ran, data_bytes);
 }
 
+void note_mirror_submit(int result, const Texture *texture)
+{
+    if (mirror_fix && !result && texture && texture->type == 4 && texture->handle)
+        pipeline.vr_mirror_at.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
 int submit(void *self, int eye, const Texture *texture, const TextureBounds *bounds, uint32_t flags)
 {
     const auto n = describe(eye, texture, -1, bounds, flags);
     draw_eye(n, eye, texture, -1, bounds, flags);
     const int result = submit_original.load()(self, eye, texture, bounds, flags);
+    note_mirror_submit(result, texture);
     if (result || n <= 12 || cockpit())
         swofty::log("[vr-submit] n=%llu result=%d", static_cast<unsigned long long>(n), result);
     return result;
@@ -193,6 +201,7 @@ int submit_array(void *self, int eye, const Texture *texture, uint32_t index, co
     const auto n = describe(eye, texture, int(index), bounds, flags);
     draw_eye(n, eye, texture, int(index), bounds, flags);
     const int result = submit_array_original.load()(self, eye, texture, index, bounds, flags);
+    note_mirror_submit(result, texture);
     if (result || n <= 12 || cockpit())
         swofty::log("[vr-submit] n=%llu result=%d", static_cast<unsigned long long>(n), result);
     return result;
@@ -296,10 +305,11 @@ void setup()
     char value[8]{};
     enabled = GetEnvironmentVariableA("SWOFTY_VR_SUBMIT_TRACE", value, sizeof value) && value[0] == '1';
     eye_effect = GetEnvironmentVariableA("SWOFTY_VR_EYE_POSTFX", value, sizeof value) && value[0] == '1';
-    enabled |= eye_effect;
+    mirror_fix = GetEnvironmentVariableA("SWOFTY_VR_FIX_MIRROR", value, sizeof value) && value[0] == '1';
+    enabled |= eye_effect || mirror_fix;
     if (!enabled)
         return;
-    swofty::log("[vr-submit] observer enabled, eye PostFX=%d", eye_effect);
+    swofty::log("[vr-submit] observer enabled, eye PostFX=%d mirror fix=%d", eye_effect, mirror_fix);
     d3d12::on_texture_copy(observe_copy);
     HMODULE module = GetModuleHandleW(L"openvr_api.dll");
     if (!module)
