@@ -6,6 +6,7 @@
 #include "core/hud/arm_policy.hpp"
 #include "core/hud/hardware_settings.hpp"
 #include "core/runtime/runtime.hpp"
+#include "core/runtime/imports.hpp"
 #include "core/render/stock_lens.hpp"
 
 #include <swofty/mixin.hpp>
@@ -52,10 +53,13 @@ namespace {
 
 Pipeline pipeline;
 
+#include "core/render/postfx/openvr_probe.inl"
+
 void hook_setname(ID3D12Object *o, LPCWSTR name) { pipeline.placement.on_setname(o, name); }
 
 bool hook_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_BARRIER *barriers)
 {
+    openvr_probe::observe_barriers(list, n, barriers);
     return pipeline.placement.on_barrier(list, n, barriers);
 }
 
@@ -64,7 +68,12 @@ void hook_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *const *lists, d
     pipeline.placement.on_exec(q, n, lists, plan);
 }
 
-void hook_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, void *caller) { pipeline.on_present(sc, known, caller); }
+void hook_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, void *caller)
+{
+    if (sc)
+        openvr_probe::observe_present(sc);
+    pipeline.on_present(sc, known, caller);
+}
 
 void hook_reset(ID3D12GraphicsCommandList *list)
 {
@@ -413,6 +422,7 @@ void Pipeline::setup()
     if (GetEnvironmentVariableA("SWOFTY_POSTFX_ORDER", v, sizeof v) && v[0])
         placement.order_left = unsigned(std::strtoul(v, nullptr, 10));
     config.refresh_live();
+    openvr_probe::setup();
     const bool declared_spray =
         std::any_of(config.passes.begin(), config.passes.end(), [](const auto &pass) { return pass.spray_exposure; });
     live_spray_readback::init(declared_spray);
