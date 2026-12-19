@@ -399,7 +399,7 @@ void ListPlacement::on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *co
                                               m.hudless_state_whole && !m.multiple_hudless,
                                           m.depth != nullptr, m.ui);
             const bool scene_picture = m.tonemap || mirror_picture;
-            if (mirror_picture)
+            if (mirror_picture && pipeline.vr_trace)
                 swofty::log("[vr-mirror-picture] f=%u back=%p list=%p", pipeline.frame_count, static_cast<void *>(m.target),
                             static_cast<void *>(gl));
             pipeline.report.trace.picture |= scene_picture;

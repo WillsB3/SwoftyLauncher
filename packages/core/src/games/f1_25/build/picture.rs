@@ -155,6 +155,7 @@ fn postfx_passes(run: Run, built: &mut Built, hash: &mut BuildHash, runtime: &mu
             budget_ms: budget,
             requires_data: pass.requires_data,
             depth_projection: pass.depth_projection,
+            vr: pass.vr,
             spray_exposure: pass.spray_exposure,
             addon_id: m.id.clone(),
             live: pass_live(m, pass),

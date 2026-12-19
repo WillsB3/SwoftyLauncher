@@ -29,6 +29,9 @@ pub struct PostFx {
     /// Request projection coefficients for the scene depth texture.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub depth_projection: bool,
+    /// Opt in to the OpenVR eye images. Scene passes receive data for the depth-writing eye.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vr: Option<PostFxVr>,
     /// Read GPU spray exposure for the current onboard view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spray_exposure: bool,
@@ -55,6 +58,13 @@ pub struct PostFx {
     /// `{{id}}` naming a toggle option that turns the pass on and off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enabled: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PostFxVr {
+    Screen,
+    Scene,
 }
 
 /// The views a pass runs in and the states it stays out of.

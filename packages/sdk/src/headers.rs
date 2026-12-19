@@ -19,6 +19,7 @@ pub const CAREER_WIZARD_HEADER: &str = include_str!("../include/swofty/career_wi
 pub const ERA_HEADER: &str = include_str!("../include/swofty/era.hpp");
 pub const HUD_HEADER: &str = include_str!("../include/swofty/hud.hpp");
 pub const POSTFX_HEADER: &str = include_str!("../include/swofty/postfx.hpp");
+pub const POSTFX_VR_HEADER: &str = include_str!("../include/swofty/postfx_vr.h");
 pub const EASE_HEADER: &str = include_str!("../include/swofty/ease.hpp");
 pub const HUD_FORMAT_HEADER: &str = include_str!("../include/swofty/hud_format.hpp");
 pub const HUD_FRAME_HEADER: &str = include_str!("../include/swofty/hud_frame.hpp");
