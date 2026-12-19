@@ -30,6 +30,7 @@ PendingDepthProjectionPtr depth_writer_read(ID3D12GraphicsCommandList *list, ID3
                                             DepthProjectionUpload *upload);
 void depth_writer_abandon(PendingDepthProjectionPtr &pending);
 void depth_writer_trace_next(unsigned limit);
+void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, int eye, uint64_t submission);
 void depth_writer_reset(ID3D12GraphicsCommandList *list);
 
 }

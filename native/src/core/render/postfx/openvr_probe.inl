@@ -44,6 +44,7 @@ bool eye_effect = false;
 bool mirror_fix = false;
 bool stereo_fit = false;
 bool render_eye = false;
+bool trace_depth = false;
 std::unique_ptr<Pipeline> eye_pipeline;
 ID3D12CommandQueue *eye_queue = nullptr;
 EyeGeometry eye_geometry[2]{};
@@ -56,6 +57,12 @@ struct ReadyEye {
 };
 std::mutex ready_lock;
 std::unordered_map<ID3D12GraphicsCommandList *, std::array<ReadyEye, 2>> ready_lists;
+struct DepthMark {
+    ID3D12Resource *resource = nullptr;
+    D3D12_RESOURCE_STATES state{};
+    bool ambiguous = false;
+};
+std::unordered_map<ID3D12GraphicsCommandList *, DepthMark> depth_lists;
 
 bool cockpit()
 {
@@ -382,6 +389,15 @@ void observe_barriers(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOU
         const bool eye = b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ||
                          b.Transition.pResource == eye_resources[1].load(std::memory_order_relaxed);
         const uint8_t watched = pipeline.watched.bits(b.Transition.pResource);
+        if (trace_depth && (watched & W_DEPTH)) {
+            std::lock_guard<std::mutex> lock(ready_lock);
+            auto &mark = depth_lists[list];
+            mark.ambiguous |= (mark.resource && mark.resource != b.Transition.pResource) ||
+                              b.Flags != D3D12_RESOURCE_BARRIER_FLAG_NONE ||
+                              b.Transition.Subresource != D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            mark.resource = b.Transition.pResource;
+            mark.state = b.Transition.StateAfter;
+        }
         if (render_eye && eye) {
             const int index = b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ? 0 : 1;
             std::lock_guard<std::mutex> lock(ready_lock);
@@ -418,6 +434,7 @@ void observe_reset(ID3D12GraphicsCommandList *list)
         return;
     std::lock_guard<std::mutex> lock(ready_lock);
     ready_lists.erase(list);
+    depth_lists.erase(list);
 }
 
 void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *lists, d3d12::ExecPlan &plan)
@@ -425,19 +442,35 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
     if (!render_eye || !lists || !n)
         return;
     std::lock_guard<std::mutex> lock(ready_lock);
+    DepthMark depth;
     for (UINT i = 0; i < n; ++i) {
         auto *list = reinterpret_cast<ID3D12GraphicsCommandList *>(lists[i]);
+        if (auto found = depth_lists.find(list); found != depth_lists.end()) {
+            auto &mark = found->second;
+            if (depth.resource && depth.resource != mark.resource)
+                mark.ambiguous = true;
+            depth = mark;
+            depth_lists.erase(found);
+        }
         auto it = ready_lists.find(list);
         if (it == ready_lists.end())
             continue;
         if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
             for (const auto &ready : it->second)
                 if (ready.resource)
-                    plan.after(i, [ready](ID3D12CommandQueue *q) {
+                    plan.after(i, [ready, depth](ID3D12CommandQueue *q) {
                         if (!eye_supported[ready.eye].load(std::memory_order_relaxed) ||
                             ready.resource != eye_resources[ready.eye].load(std::memory_order_relaxed))
                             return;
-                        draw_eye_resource(submits.load(std::memory_order_relaxed), ready.eye, ready.resource, q, "render");
+                        const auto serial = submits.load(std::memory_order_relaxed);
+                        if (trace_depth) {
+                            swofty::log("[vr-depth-list] n=%llu eye=%d resource=%p state=%x ambiguous=%d",
+                                        static_cast<unsigned long long>(serial), ready.eye, static_cast<void *>(depth.resource),
+                                        unsigned(depth.state), depth.ambiguous);
+                            if (depth.resource && !depth.ambiguous)
+                                d3d12::depth_writer_trace_eye(q, depth.resource, ready.eye, serial);
+                        }
+                        draw_eye_resource(serial, ready.eye, ready.resource, q, "render");
                     });
         }
         ready_lists.erase(it);
@@ -496,6 +529,7 @@ void setup()
     mirror_fix = GetEnvironmentVariableA("SWOFTY_VR_FIX_MIRROR", value, sizeof value) && value[0] == '1';
     stereo_fit = GetEnvironmentVariableA("SWOFTY_VR_STEREO_FIT", value, sizeof value) && value[0] == '1';
     render_eye = GetEnvironmentVariableA("SWOFTY_VR_RENDER_QUEUE_POSTFX", value, sizeof value) && value[0] == '1';
+    trace_depth = GetEnvironmentVariableA("SWOFTY_VR_FILM_DEPTH_TRACE", value, sizeof value) && value[0] == '1';
     eye_effect |= render_eye;
     enabled |= eye_effect || mirror_fix;
     if (!enabled)

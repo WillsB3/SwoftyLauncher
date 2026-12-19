@@ -121,6 +121,7 @@ struct DepthGeneration {
     uint64_t clear_submit = 0;
     bool unknown = true;
     std::optional<Coefficients> projection;
+    std::vector<float> scene_snapshot;
 
     void add(ID3D12CommandQueue *writer_queue, const Writes &writes, const WriteProjection &observed)
     {
@@ -137,6 +138,7 @@ struct DepthGeneration {
 Hooks hooks;
 std::atomic<bool> enabled = false;
 bool profile_hooks = false;
+bool trace_eye_scene = false;
 
 #define DEPTH_PROFILE(name)                                                                                                      \
     static const uint32_t profile_id = profile_hooks ? perf::probe("depth writer", name) : 0;                                    \
@@ -585,6 +587,28 @@ std::optional<Coefficients> read_projection(D3D12_GPU_VIRTUAL_ADDRESS cbv)
     return {};
 }
 
+// Diagnostic snapshot from the actual depth-writing scene CB, captured when its list is submitted.
+// Keep only a small prefix of the known g_scene buffer and never read a freed mapping later.
+void capture_eye_scene(D3D12_GPU_VIRTUAL_ADDRESS cbv, DepthGeneration &state)
+{
+    if (!trace_eye_scene || !state.scene_snapshot.empty())
+        return;
+    constexpr SIZE_T bytes = 0x800;
+    for (const auto &[resource, region] : mappings) {
+        if (cbv < region.base)
+            continue;
+        const UINT64 offset = cbv - region.base;
+        if (offset > region.size || region.size - offset < bytes)
+            continue;
+        state.scene_snapshot.resize(bytes / sizeof(float));
+        SIZE_T read = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), region.bytes + offset, state.scene_snapshot.data(), bytes, &read) ||
+            read != bytes)
+            state.scene_snapshot.clear();
+        return;
+    }
+}
+
 void record_draw(ID3D12GraphicsCommandList *list, ID3D12CommandSignature *indirect = nullptr)
 {
     DEPTH_PROFILE("draw binding capture");
@@ -836,9 +860,10 @@ void depth_writer_submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandLis
                     thread_local CbvSlotCache cache;
                     const auto *slot = cache.lookup(at);
                     const auto address = slot ? slot->load(std::memory_order_relaxed) : 0;
-                    if (address)
+                    if (address) {
                         observed.add(sample(address));
-                    else
+                        capture_eye_scene(address, state);
+                    } else
                         ++unknown_cbv;
                 };
                 if (w.first)
@@ -877,6 +902,33 @@ void depth_writer_submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandLis
     }
 }
 
+void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, int eye, uint64_t submission)
+{
+    if (!trace_eye_scene)
+        return;
+    std::lock_guard lock(mutex);
+    auto it = generations.find(depth);
+    const bool valid =
+        it != generations.end() && it->second.queue == queue && !it->second.unknown && it->second.projection.has_value();
+    swofty::log("[vr-depth-generation] n=%llu eye=%d resource=%p known=%d clear=%llu",
+                static_cast<unsigned long long>(submission), eye, static_cast<void *>(depth), valid,
+                valid ? static_cast<unsigned long long>(it->second.clear_submit) : 0ull);
+    if (!valid)
+        return;
+    static unsigned captured[2]{};
+    if (eye < 0 || eye > 1 || captured[eye] >= 3 || it->second.scene_snapshot.empty())
+        return;
+    ++captured[eye];
+    const auto &values = it->second.scene_snapshot;
+    for (size_t i = 0; i + 16 <= values.size(); i += 16) {
+        const auto *p = values.data() + i;
+        swofty::log("[vr-depth-camera] eye=%d n=%llu offset=%zu values=%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,"
+                    "%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g",
+                    eye, static_cast<unsigned long long>(submission), i * sizeof(float), p[0], p[1], p[2], p[3], p[4], p[5], p[6],
+                    p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
+    }
+}
+
 void depth_writer_reset(ID3D12GraphicsCommandList *list)
 {
     DEPTH_PROFILE("list reset");
@@ -894,6 +946,7 @@ static bool install_depth_writer_probe(DepthResourceFilter filter)
 {
     char profile[8] = {};
     profile_hooks = GetEnvironmentVariableA("SWOFTY_DEPTH_WRITER_PROFILE", profile, sizeof profile) && profile[0] == '1';
+    trace_eye_scene = GetEnvironmentVariableA("SWOFTY_VR_FILM_DEPTH_TRACE", profile, sizeof profile) && profile[0] == '1';
     ID3D12Device *device = probe_device();
     if (!device)
         return false;
