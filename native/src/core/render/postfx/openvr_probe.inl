@@ -1,4 +1,4 @@
-// Temporary observer and opt-in static surround experiment for the OpenVR interface used by F1 25.
+// Temporary observer and opt-in eye PostFX experiment for the OpenVR interface used by F1 25.
 namespace openvr_probe {
 
 struct Texture {
@@ -69,12 +69,16 @@ uint64_t describe(int eye, const Texture *texture, int array_index, const Textur
     return n;
 }
 
-const RenderPass *surround_pass()
+bool eye_pass(const RenderPass &pass, const ShaderConfig &config)
 {
-    for (const auto &pass : pipeline.config.passes)
-        if (pass.addon_id == "wills.helmet-overlay" && pass.name == "helmet-surround")
-            return &pass;
-    return nullptr;
+    if (pass.addon_id != "wills.helmet-overlay" || pass.inst >= 0 || pass.output >= 0 || pass.depth_projection ||
+        (pass.name != "helmet-surround" && pass.name != "visor-dirt"))
+        return false;
+    for (const int input : pass.inputs)
+        if (input != IN_NONE &&
+            (input < 0 || size_t(input) >= config.textures.size() || config.textures[size_t(input)].file.empty()))
+            return false;
+    return true;
 }
 
 bool prepare_eye_pipeline()
@@ -83,23 +87,32 @@ bool prepare_eye_pipeline()
     auto &config = eye_pipeline->config;
     if (!config.load_passes())
         return false;
-    auto pass = std::find_if(config.passes.begin(), config.passes.end(), [](const RenderPass &p) {
-        return p.addon_id == "wills.helmet-overlay" && p.name == "helmet-surround";
-    });
-    if (pass == config.passes.end() || pass->inst >= 0 || pass->output >= 0 || pass->requires_data || pass->n_inputs != 1 ||
-        pass->inputs[0] < 0 || size_t(pass->inputs[0]) >= config.textures.size() ||
-        config.textures[size_t(pass->inputs[0])].file.empty())
-        return false;
-    RenderPass surround = std::move(*pass);
-    PassTexture interior = std::move(config.textures[size_t(surround.inputs[0])]);
-    surround.inputs[0] = 0;
-    config.passes.clear();
-    config.passes.push_back(std::move(surround));
-    config.textures.clear();
-    config.textures.push_back(std::move(interior));
-    config.legacy_passes = config.legacy_textures = 1;
+    std::vector<RenderPass> passes;
+    std::vector<PassTexture> textures;
+    std::vector<int> remap(config.textures.size(), -1);
+    for (auto &pass : config.passes) {
+        if (!eye_pass(pass, config))
+            continue;
+        for (int &input : pass.inputs) {
+            if (input == IN_NONE)
+                continue;
+            int &index = remap[size_t(input)];
+            if (index < 0) {
+                index = int(textures.size());
+                textures.push_back(config.textures[size_t(input)]);
+            }
+            input = index;
+        }
+        swofty::log("[vr-eye-postfx] prepared pass=%s", pass.name.c_str());
+        passes.push_back(std::move(pass));
+    }
+    config.passes = std::move(passes);
+    config.textures = std::move(textures);
+    config.legacy_passes = config.passes.size();
+    config.legacy_textures = config.textures.size();
     config.uses_previous = config.legacy_previous = false;
-    return true;
+    config.toggles.clear(); // The primary pipeline owns the toggle and live setting state.
+    return !config.passes.empty();
 }
 
 bool eligible_eye(int eye, const Texture *texture, int index, const TextureBounds *bounds, uint32_t flags)
@@ -118,21 +131,18 @@ bool eligible_eye(int eye, const Texture *texture, int index, const TextureBound
            d.SampleDesc.Count == 1 && d.SampleDesc.Quality == 0 && view_format(d.Format) == DXGI_FORMAT_R8G8B8A8_UNORM;
 }
 
-void draw_surround(uint64_t n, int eye, const Texture *texture, int index, const TextureBounds *bounds, uint32_t flags)
+void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const TextureBounds *bounds, uint32_t flags)
 {
     if (!eye_effect || !cockpit() || !eligible_eye(eye, texture, index, bounds, flags))
         return;
-    // The eye recorder owns separate GPU working textures and fences. It reuses the legacy surround shader and
-    // reads the primary pipeline's eligibility and fit options. Desktop placement stays independently observable.
+    // The eye recorder owns separate GPU working textures and fences. It reads the primary pipeline's
+    // eligibility, live options and native data. Depth-dependent passes need a per-eye depth association.
     std::lock_guard<std::recursive_mutex> hold(pipeline.lock);
-    const auto *p = surround_pass();
-    const auto v = frontend::view::current();
-    if (!p || !p->on || p->off || p->ruled_off || pipeline.config.shaders_off || pipeline.broken || pipeline.killed_now() ||
-        pipeline.config.addon_off(p->addon_id) || postfx::ineligible(p->when, v.kind, v.flags, v.valid))
+    if (pipeline.config.shaders_off || pipeline.broken || pipeline.killed_now())
         return;
     if (!eye_pipeline && !prepare_eye_pipeline()) {
         eye_pipeline->broken = true;
-        swofty::log("[vr-eye-postfx] could not prepare static surround");
+        swofty::log("[vr-eye-postfx] could not prepare eye passes");
     }
     if (eye_pipeline->broken)
         return;
@@ -140,21 +150,38 @@ void draw_surround(uint64_t n, int eye, const Texture *texture, int index, const
     if (eye_queue && eye_queue != image.queue)
         return;
     eye_queue = image.queue;
-    auto &pass = eye_pipeline->config.passes.front();
-    std::copy_n(p->options, SLOTS, pass.options);
+    unsigned data_bytes = 0;
+    {
+        // The addon's data producer can write independently of the main pipeline lock.
+        std::lock_guard<std::mutex> data(pipeline.recorder.data_lock);
+        for (auto &pass : eye_pipeline->config.passes) {
+            auto p = std::find_if(pipeline.config.passes.begin(), pipeline.config.passes.end(),
+                                  [&](const RenderPass &p) { return p.addon_id == pass.addon_id && p.name == pass.name; });
+            pass.on =
+                p != pipeline.config.passes.end() && p->on && !p->off && !p->ruled_off && !pipeline.config.addon_off(p->addon_id);
+            if (p != pipeline.config.passes.end())
+                std::copy_n(p->options, SLOTS, pass.options);
+            const auto key = DataStore::key(pass.addon_id, pass.name);
+            const auto *bytes = pipeline.recorder.pass_data.find(key);
+            eye_pipeline->recorder.pass_data.set(key, bytes ? bytes->data() : nullptr, bytes ? bytes->size() : 0);
+            if (bytes)
+                data_bytes += unsigned(bytes->size());
+        }
+        eye_pipeline->recorder.any_data.store(!eye_pipeline->recorder.pass_data.empty());
+    }
     eye_pipeline->frame_count = pipeline.frame_count;
     eye_pipeline->fg_on.store(false);
     eye_pipeline->report.trace = FrameReport::Trace{};
     const bool drawn = eye_pipeline->recorder.run_between(image.queue, image.resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                           nullptr, D3D12_RESOURCE_STATE_COMMON, "before OpenVR Submit");
-    swofty::log("[vr-eye-postfx] n=%llu eye=%d drawn=%d resource=%p", static_cast<unsigned long long>(n), eye, drawn,
-                static_cast<void *>(image.resource));
+    swofty::log("[vr-eye-postfx] n=%llu eye=%d drawn=%d resource=%p passes=%u data_bytes=%u", static_cast<unsigned long long>(n),
+                eye, drawn, static_cast<void *>(image.resource), eye_pipeline->report.trace.ran, data_bytes);
 }
 
 int submit(void *self, int eye, const Texture *texture, const TextureBounds *bounds, uint32_t flags)
 {
     const auto n = describe(eye, texture, -1, bounds, flags);
-    draw_surround(n, eye, texture, -1, bounds, flags);
+    draw_eye(n, eye, texture, -1, bounds, flags);
     const int result = submit_original.load()(self, eye, texture, bounds, flags);
     if (result || n <= 12 || cockpit())
         swofty::log("[vr-submit] n=%llu result=%d", static_cast<unsigned long long>(n), result);
@@ -164,7 +191,7 @@ int submit(void *self, int eye, const Texture *texture, const TextureBounds *bou
 int submit_array(void *self, int eye, const Texture *texture, uint32_t index, const TextureBounds *bounds, uint32_t flags)
 {
     const auto n = describe(eye, texture, int(index), bounds, flags);
-    draw_surround(n, eye, texture, int(index), bounds, flags);
+    draw_eye(n, eye, texture, int(index), bounds, flags);
     const int result = submit_array_original.load()(self, eye, texture, index, bounds, flags);
     if (result || n <= 12 || cockpit())
         swofty::log("[vr-submit] n=%llu result=%d", static_cast<unsigned long long>(n), result);
@@ -204,13 +231,41 @@ void observe_barriers(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOU
         const auto &b = barriers[i];
         if (b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || !b.Transition.pResource)
             continue;
-        if (b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ||
-            b.Transition.pResource == eye_resources[1].load(std::memory_order_relaxed))
+        const bool eye = b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ||
+                         b.Transition.pResource == eye_resources[1].load(std::memory_order_relaxed);
+        const uint8_t watched = pipeline.watched.bits(b.Transition.pResource);
+        if (eye)
             swofty::log("[vr-barrier] n=%llu list=%p res=%p sub=%u before=%x after=%x flags=%x",
                         static_cast<unsigned long long>(submits.load(std::memory_order_relaxed)), static_cast<void *>(list),
                         static_cast<void *>(b.Transition.pResource), b.Transition.Subresource, unsigned(b.Transition.StateBefore),
                         unsigned(b.Transition.StateAfter), unsigned(b.Flags));
+        if (watched & W_BACK)
+            swofty::log("[vr-back-barrier] n=%llu list=%p res=%p before=%x after=%x flags=%x",
+                        static_cast<unsigned long long>(submits.load(std::memory_order_relaxed)), static_cast<void *>(list),
+                        static_cast<void *>(b.Transition.pResource), unsigned(b.Transition.StateBefore),
+                        unsigned(b.Transition.StateAfter), unsigned(b.Flags));
     }
+}
+
+void observe_copy(ID3D12GraphicsCommandList *list, const D3D12_TEXTURE_COPY_LOCATION *dst, UINT, UINT, UINT,
+                  const D3D12_TEXTURE_COPY_LOCATION *src, const D3D12_BOX *)
+{
+    if (!enabled || !submits.load(std::memory_order_relaxed) || !cockpit() || !dst || !src || !dst->pResource || !src->pResource)
+        return;
+    const auto relevant = [](ID3D12Resource *resource) {
+        return resource == eye_resources[0].load(std::memory_order_relaxed) ||
+               resource == eye_resources[1].load(std::memory_order_relaxed) || (pipeline.watched.bits(resource) & W_BACK);
+    };
+    if (!relevant(src->pResource) && !relevant(dst->pResource))
+        return;
+    const auto source = src->pResource->GetDesc();
+    const auto dest = dst->pResource->GetDesc();
+    swofty::log("[vr-copy] n=%llu list=%p src=%p dst=%p source=%llux%u/%d dest=%llux%u/%d source_watch=%x dest_watch=%x",
+                static_cast<unsigned long long>(submits.load(std::memory_order_relaxed)), static_cast<void *>(list),
+                static_cast<void *>(src->pResource), static_cast<void *>(dst->pResource),
+                static_cast<unsigned long long>(source.Width), source.Height, int(source.Format),
+                static_cast<unsigned long long>(dest.Width), dest.Height, int(dest.Format),
+                unsigned(pipeline.watched.bits(src->pResource)), unsigned(pipeline.watched.bits(dst->pResource)));
 }
 
 void observe_present(IDXGISwapChain3 *chain)
@@ -244,7 +299,8 @@ void setup()
     enabled |= eye_effect;
     if (!enabled)
         return;
-    swofty::log("[vr-submit] observer enabled, static surround=%d", eye_effect);
+    swofty::log("[vr-submit] observer enabled, eye PostFX=%d", eye_effect);
+    d3d12::on_texture_copy(observe_copy);
     HMODULE module = GetModuleHandleW(L"openvr_api.dll");
     if (!module)
         return;
