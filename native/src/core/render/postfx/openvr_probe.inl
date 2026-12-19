@@ -83,6 +83,7 @@ struct ReadyEye {
 };
 std::mutex ready_lock;
 std::unordered_map<ID3D12GraphicsCommandList *, std::array<ReadyEye, 2>> ready_lists;
+std::unordered_map<ID3D12GraphicsCommandList *, unsigned> eye_touches;
 struct DepthMark {
     ID3D12Resource *resource = nullptr;
     D3D12_RESOURCE_STATES state{};
@@ -604,6 +605,7 @@ void observe_barriers(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOU
         if (render_eye && eye) {
             const int index = b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ? 0 : 1;
             std::lock_guard<std::mutex> lock(ready_lock);
+            eye_touches[list] |= 1u << index;
             if (auto copy = eye_copy_lists.find(list); copy != eye_copy_lists.end()) {
                 auto &mark = copy->second[index];
                 if (mark.resource) {
@@ -648,6 +650,7 @@ void observe_reset(ID3D12GraphicsCommandList *list)
         return;
     std::lock_guard<std::mutex> lock(ready_lock);
     ready_lists.erase(list);
+    eye_touches.erase(list);
     depth_lists.erase(list);
     eye_copy_lists.erase(list);
 }
@@ -658,8 +661,21 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
         return;
     std::lock_guard<std::mutex> lock(ready_lock);
     DepthMark depth;
+    struct ReadyAt {
+        ReadyEye eye;
+        DepthMark depth;
+        UINT index;
+    };
+    std::vector<ReadyAt> images;
+    std::array<int, 2> last_touch{-1, -1};
     for (UINT i = 0; i < n; ++i) {
         auto *list = reinterpret_cast<ID3D12GraphicsCommandList *>(lists[i]);
+        if (auto found = eye_touches.find(list); found != eye_touches.end()) {
+            for (int eye = 0; eye < 2; ++eye)
+                if (found->second & (1u << eye))
+                    last_touch[eye] = int(i);
+            eye_touches.erase(found);
+        }
         if (auto found = depth_lists.find(list); found != depth_lists.end()) {
             auto &mark = found->second;
             if (depth.resource && depth.resource != mark.resource)
@@ -699,22 +715,37 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
         if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
             for (const auto &ready : it->second)
                 if (ready.resource)
-                    plan.after(i, [ready, depth](ID3D12CommandQueue *q) {
-                        if (!eye_supported[ready.eye].load(std::memory_order_relaxed) ||
-                            ready.resource != eye_resources[ready.eye].load(std::memory_order_relaxed))
-                            return;
-                        const auto serial = submits.load(std::memory_order_relaxed);
-                        if (trace_depth) {
-                            swofty::log("[vr-depth-list] n=%llu eye=%d resource=%p state=%x ambiguous=%d",
-                                        static_cast<unsigned long long>(serial), ready.eye, static_cast<void *>(depth.resource),
-                                        unsigned(depth.state), depth.ambiguous);
-                            if (depth.resource && !depth.ambiguous)
-                                d3d12::depth_writer_trace_eye(q, depth.resource, ready.eye, serial);
-                        }
-                        draw_eye_resource(serial, ready.eye, ready.resource, q, "render");
-                    });
+                    images.push_back({ready, depth, i});
         }
         ready_lists.erase(it);
+    }
+    // When the game submits both completed eyes in one batch, defer the first eye
+    // during the film to the second ready list. Neither image can be touched by
+    // later lists in this batch. This lets the pair decision use both staged films.
+    const bool paired = render_film && film_active.load(std::memory_order_acquire) && images.size() == 2 &&
+                        images[0].eye.eye != images[1].eye.eye && last_touch[images[0].eye.eye] == int(images[0].index) &&
+                        last_touch[images[1].eye.eye] == int(images[1].index);
+    if (render_film && film_active.load(std::memory_order_acquire) && !images.empty())
+        swofty::log("[vr-film-ready-batch] n=%llu images=%zu paired=%d", static_cast<unsigned long long>(submits.load()),
+                    images.size(), paired);
+    for (const auto &image : images) {
+        const auto at = paired ? images.back().index : image.index;
+        plan.after(at, [image](ID3D12CommandQueue *q) {
+            const auto &ready = image.eye;
+            const auto &depth = image.depth;
+            if (!eye_supported[ready.eye].load(std::memory_order_relaxed) ||
+                ready.resource != eye_resources[ready.eye].load(std::memory_order_relaxed))
+                return;
+            const auto serial = submits.load(std::memory_order_relaxed);
+            if (trace_depth) {
+                swofty::log("[vr-depth-list] n=%llu eye=%d resource=%p state=%x ambiguous=%d",
+                            static_cast<unsigned long long>(serial), ready.eye, static_cast<void *>(depth.resource),
+                            unsigned(depth.state), depth.ambiguous);
+                if (depth.resource && !depth.ambiguous)
+                    d3d12::depth_writer_trace_eye(q, depth.resource, ready.eye, serial);
+            }
+            draw_eye_resource(serial, ready.eye, ready.resource, q, "render");
+        });
     }
 }
 
