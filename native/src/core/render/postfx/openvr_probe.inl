@@ -17,6 +17,15 @@ struct DirectX12Texture {
     uint32_t node_mask;
 };
 
+struct EyeToHead {
+    float m[3][4];
+};
+
+struct EyeGeometry {
+    float projection[4];
+    EyeToHead transform;
+};
+
 using GetInterface = void *(*)(const char *, int *);
 using Submit = int (*)(void *, int, const Texture *, const TextureBounds *, uint32_t);
 using SubmitArray = int (*)(void *, int, const Texture *, uint32_t, const TextureBounds *, uint32_t);
@@ -32,8 +41,13 @@ std::atomic<ULONGLONG> interface_checked{0};
 bool enabled = false;
 bool eye_effect = false;
 bool mirror_fix = false;
+bool stereo_fit = false;
 std::unique_ptr<Pipeline> eye_pipeline;
 ID3D12CommandQueue *eye_queue = nullptr;
+EyeGeometry eye_geometry[2]{};
+float reference_x = 0, reference_y = 0;
+ULONGLONG geometry_checked = 0;
+bool geometry_valid = false;
 
 bool cockpit()
 {
@@ -132,6 +146,75 @@ bool eligible_eye(int eye, const Texture *texture, int index, const TextureBound
            d.SampleDesc.Count == 1 && d.SampleDesc.Quality == 0 && view_format(d.Format) == DXGI_FORMAT_R8G8B8A8_UNORM;
 }
 
+bool query_eye_geometry()
+{
+    // The game requests IVRSystem_022. The newer runtime's _026 C function table adds
+    // ComputeDistortionSet before GetEyeToHeadTransform. Both use C ABI matrix returns.
+    int error = 0;
+    auto *table = static_cast<void **>(get_interface("FnTable:IVRSystem_026", &error));
+    int transform_slot = 5;
+    if (!table || error) {
+        table = static_cast<void **>(get_interface("FnTable:IVRSystem_022", &error));
+        transform_slot = 4;
+    }
+    if (!table || error)
+        return false;
+    using GetProjectionRaw = void (*)(int, float *, float *, float *, float *);
+    using GetEyeToHead = EyeToHead (*)(int);
+    const auto projection = reinterpret_cast<GetProjectionRaw>(table[2]);
+    const auto transform = reinterpret_cast<GetEyeToHead>(table[transform_slot]);
+    float extent_x = 0, extent_y = 0;
+    for (int eye = 0; eye < 2; ++eye) {
+        auto &geometry = eye_geometry[eye];
+        auto &raw = geometry.projection;
+        projection(eye, &raw[0], &raw[1], &raw[2], &raw[3]);
+        geometry.transform = transform(eye);
+        const auto &m = geometry.transform.m;
+        for (float value : raw)
+            if (!std::isfinite(value))
+                return false;
+        if (!(raw[0] < raw[1] && raw[2] < raw[3]))
+            return false;
+        for (const auto &row : m)
+            for (float value : row)
+                if (!std::isfinite(value))
+                    return false;
+        // Use the union of the two head-space angular extents for a common visor coordinate system.
+        for (int x = 0; x < 2; ++x)
+            for (int y = 2; y < 4; ++y) {
+                const float rx = raw[x], ry = -raw[y];
+                const float z = m[2][0] * rx + m[2][1] * ry - m[2][2];
+                if (!(z < -.05f))
+                    return false;
+                extent_x = std::max(extent_x, std::abs((m[0][0] * rx + m[0][1] * ry - m[0][2]) / z));
+                extent_y = std::max(extent_y, std::abs((m[1][0] * rx + m[1][1] * ry - m[1][2]) / z));
+            }
+    }
+    if (!(std::isfinite(extent_x) && std::isfinite(extent_y) && extent_x > .01f && extent_y > .01f))
+        return false;
+    reference_x = extent_x;
+    reference_y = extent_y;
+    return true;
+}
+
+void set_eye_options(RenderPass &pass, int eye)
+{
+    if (!stereo_fit || !geometry_valid)
+        return;
+    // Legacy passes only have 16 public options. The VR experiment supplies the remaining
+    // 16 parameters to the matching shaders, leaving the normal desktop options untouched.
+    auto *p = pass.options + 16;
+    p[0] = float(eye + 1);
+    const auto &g = eye_geometry[eye];
+    std::copy_n(g.projection, 4, p + 1);
+    std::copy_n(g.transform.m[0], 3, p + 5);
+    std::copy_n(g.transform.m[1], 3, p + 8);
+    for (int row = 0; row < 3; ++row)
+        p[11 + row] = g.transform.m[row][3];
+    p[14] = reference_x;
+    p[15] = reference_y;
+}
+
 void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const TextureBounds *bounds, uint32_t flags)
 {
     if (!eye_effect || !cockpit() || !eligible_eye(eye, texture, index, bounds, flags))
@@ -151,6 +234,15 @@ void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const Text
     if (eye_queue && eye_queue != image.queue)
         return;
     eye_queue = image.queue;
+    if (stereo_fit && (!geometry_checked || GetTickCount64() - geometry_checked >= 1000)) {
+        const bool first = !geometry_checked;
+        geometry_checked = GetTickCount64();
+        const bool valid = query_eye_geometry();
+        if (first || valid != geometry_valid)
+            swofty::log("[vr-geometry] valid=%d reference=%.5f,%.5f eye_offsets=%.5f,%.5f", valid, reference_x, reference_y,
+                        eye_geometry[0].transform.m[0][3], eye_geometry[1].transform.m[0][3]);
+        geometry_valid = valid;
+    }
     unsigned data_bytes = 0;
     {
         // The addon's data producer can write independently of the main pipeline lock.
@@ -162,6 +254,7 @@ void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const Text
                 p != pipeline.config.passes.end() && p->on && !p->off && !p->ruled_off && !pipeline.config.addon_off(p->addon_id);
             if (p != pipeline.config.passes.end())
                 std::copy_n(p->options, SLOTS, pass.options);
+            set_eye_options(pass, eye);
             const auto key = DataStore::key(pass.addon_id, pass.name);
             const auto *bytes = pipeline.recorder.pass_data.find(key);
             eye_pipeline->recorder.pass_data.set(key, bytes ? bytes->data() : nullptr, bytes ? bytes->size() : 0);
@@ -306,10 +399,11 @@ void setup()
     enabled = GetEnvironmentVariableA("SWOFTY_VR_SUBMIT_TRACE", value, sizeof value) && value[0] == '1';
     eye_effect = GetEnvironmentVariableA("SWOFTY_VR_EYE_POSTFX", value, sizeof value) && value[0] == '1';
     mirror_fix = GetEnvironmentVariableA("SWOFTY_VR_FIX_MIRROR", value, sizeof value) && value[0] == '1';
+    stereo_fit = GetEnvironmentVariableA("SWOFTY_VR_STEREO_FIT", value, sizeof value) && value[0] == '1';
     enabled |= eye_effect || mirror_fix;
     if (!enabled)
         return;
-    swofty::log("[vr-submit] observer enabled, eye PostFX=%d mirror fix=%d", eye_effect, mirror_fix);
+    swofty::log("[vr-submit] observer enabled, eye PostFX=%d mirror fix=%d stereo fit=%d", eye_effect, mirror_fix, stereo_fit);
     d3d12::on_texture_copy(observe_copy);
     HMODULE module = GetModuleHandleW(L"openvr_api.dll");
     if (!module)
