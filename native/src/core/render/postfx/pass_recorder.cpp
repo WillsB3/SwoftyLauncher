@@ -14,6 +14,21 @@ ID3D12Resource *find_spray_exposure(uint32_t view, std::shared_ptr<void> &held, 
 
 namespace render::postfx {
 
+namespace {
+void copy_readback(ID3D12GraphicsCommandList *list, ID3D12Resource *source, const PassRecorder::Readback *readback)
+{
+    if (!readback || !readback->buffer)
+        return;
+    D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+    dst.pResource = readback->buffer;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint = readback->layout;
+    src.pResource = source;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+}
+}
+
 bool PassRecorder::init(ID3D12Resource *res)
 {
     if (FAILED(res->GetDevice(IID_PPV_ARGS(&pipeline.gpu.device))))
@@ -229,6 +244,16 @@ bool PassRecorder::record(const Where &w, int k)
     read_times(s);
     s.passes = 0;
     D3D12_RESOURCE_DESC d = w.back->GetDesc();
+    for (auto *picture : {w.input_picture, w.output_picture}) {
+        if (!picture)
+            continue;
+        const auto desc = picture->GetDesc();
+        if (picture == w.back || desc.Dimension != d.Dimension || desc.Width != d.Width || desc.Height != d.Height ||
+            desc.DepthOrArraySize != d.DepthOrArraySize || desc.MipLevels != d.MipLevels ||
+            desc.SampleDesc.Count != d.SampleDesc.Count || desc.SampleDesc.Quality != d.SampleDesc.Quality ||
+            view_format(desc.Format) != view_format(d.Format))
+            return false;
+    }
     if (!pipeline.frame.heap || d.Width != pipeline.frame.desc.Width || d.Height != pipeline.frame.desc.Height ||
         d.Format != pipeline.frame.desc.Format)
         if (!pipeline.frame.make_frame(d)) {
@@ -272,6 +297,17 @@ bool PassRecorder::record(const Where &w, int k)
     }
     pipeline.report.trace.live = unsigned(live.size());
     if (live.empty()) {
+        if (w.input_picture && !w.output_picture && !w.game) {
+            transition(w.list, w.input_picture, HOME, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            transition(w.list, w.back, w.back_state, D3D12_RESOURCE_STATE_COPY_DEST);
+            w.list->CopyResource(w.back, w.input_picture);
+            copy_readback(w.list, w.input_picture, w.readback);
+            transition(w.list, w.back, D3D12_RESOURCE_STATE_COPY_DEST, w.back_state);
+            transition(w.list, w.input_picture, D3D12_RESOURCE_STATE_COPY_SOURCE, HOME);
+            s.pending = true;
+            s.armed_at = GetTickCount64();
+            return true;
+        }
         pipeline.report.trace.tried = postfx::idle_of_passes(idle);
         pipeline.report.trace.why = postfx::idle_text(pipeline.report.trace.tried);
         return false;
@@ -299,13 +335,17 @@ bool PassRecorder::record(const Where &w, int k)
 
     ClipRecorder::Entry *clip_entry =
         pipeline.clip.begin(pipeline.gpu, d, k, pipeline.frame.view, pipeline.retired, pipeline.frame_count);
-    transition(l, w.back, w.back_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ID3D12Resource *source = w.input_picture ? w.input_picture : w.back;
+    const auto source_state = w.input_picture ? HOME : w.back_state;
+    transition(l, source, source_state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     transition(l, wk.orig, HOME, D3D12_RESOURCE_STATE_COPY_DEST);
-    l->CopyResource(wk.orig, w.back);
+    l->CopyResource(wk.orig, source);
     if (clip_entry)
-        pipeline.clip.copy(l, w.back, *clip_entry);
+        pipeline.clip.copy(l, source, *clip_entry);
     if (pipeline.capture.armed())
-        pipeline.capture.copy(l, w.back, 0);
+        pipeline.capture.copy(l, source, 0);
+    if (w.input_picture)
+        transition(l, source, D3D12_RESOURCE_STATE_COPY_SOURCE, HOME);
     transition(l, wk.orig, D3D12_RESOURCE_STATE_COPY_DEST, HOME);
     for (auto &t : pipeline.config.textures)
         if (!t.file.empty() && !t.uploaded && t.res)
@@ -369,7 +409,7 @@ bool PassRecorder::record(const Where &w, int k)
     // Where this place leaves no readable depth (the HUD's list on track), the frame's copy, when the game
     // wrote its depth buffer this frame or the one before. It rests readable: no transition. Copies are made
     // only while passes keep running in such places (depth_copy_until).
-    bool depth_copied = false;
+    bool depth_copied = depth && w.depth_copied;
     if (!depth) {
         if (ID3D12Resource *dc = pipeline.depth_copy.fresh(pipeline.frame_count)) {
             D3D12_RESOURCE_DESC dd = dc->GetDesc();
@@ -495,14 +535,18 @@ bool PassRecorder::record(const Where &w, int k)
         l->ResolveQueryData(queries, D3D12_QUERY_TYPE_TIMESTAMP, qbase, s.passes * 2, query_readback, UINT64(qbase) * 8);
 
     transition(l, cur, HOME, D3D12_RESOURCE_STATE_COPY_SOURCE);
-    if (cur != wk.orig) {
-        transition(l, w.back, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST);
-        l->CopyResource(w.back, cur);
-        transition(l, w.back, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    copy_readback(l, cur, w.readback);
+    ID3D12Resource *target = w.output_picture ? w.output_picture : w.back;
+    const auto back_now = w.input_picture ? w.back_state : D3D12_RESOURCE_STATE_COPY_SOURCE;
+    const auto target_now = w.output_picture ? HOME : back_now;
+    if (cur != wk.orig || w.input_picture || w.output_picture) {
+        transition(l, target, target_now, D3D12_RESOURCE_STATE_COPY_DEST);
+        l->CopyResource(target, cur);
+        transition(l, target, D3D12_RESOURCE_STATE_COPY_DEST, target_now);
     }
     if (pipeline.capture.armed())
-        pipeline.capture.copy(l, w.back, 1);
-    transition(l, w.back, D3D12_RESOURCE_STATE_COPY_SOURCE, w.back_state);
+        pipeline.capture.copy(l, w.input_picture || w.output_picture ? cur : w.back, 1);
+    transition(l, w.back, back_now, w.back_state);
     if (w.hudless && w.hudless != w.back && cur != wk.orig && pipeline.fg_on.load()) {
         const D3D12_RESOURCE_DESC hd = w.hudless->GetDesc();
         // The post-process output is a single-mip, single-sample 2D colour
@@ -548,7 +592,8 @@ bool PassRecorder::record(const Where &w, int k)
 }
 
 bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D12_RESOURCE_STATES state, ID3D12Resource *hudless,
-                               D3D12_RESOURCE_STATES hudless_state, const char *path)
+                               D3D12_RESOURCE_STATES hudless_state, const char *path, ID3D12Resource *input_picture,
+                               ID3D12Resource *output_picture, Readback *readback, bool depth_copied)
 {
     if (!pipeline.gpu.device && !init(back)) {
         pipeline.broken = true;
@@ -563,8 +608,19 @@ bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D1
         swofty::log("[postfx] could not record the passes' command list; post-processing is off");
         return false;
     }
-    Where w{s.list, false, back, state, hudless, hudless_state, pipeline.placement.depth_res, pipeline.placement.depth_state,
-            path};
+    Where w{s.list,
+            false,
+            back,
+            state,
+            hudless,
+            hudless_state,
+            pipeline.placement.depth_res,
+            pipeline.placement.depth_state,
+            path,
+            input_picture,
+            output_picture,
+            readback,
+            depth_copied};
     bool made = record(w, k);
     if (FAILED(s.list->Close())) {
         pipeline.broken = true;
@@ -578,6 +634,10 @@ bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D1
     ID3D12CommandList *one[] = {s.list};
     d3d12::exec_original(q, 1u, one);
     q->Signal(s.fence, ++s.fence_value);
+    if (readback) {
+        readback->fence = s.fence;
+        readback->fence_value = s.fence_value;
+    }
     s.pending = false;
     pipeline.capture.signalled(k, s.fence_value);
     return true;

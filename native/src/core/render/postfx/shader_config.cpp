@@ -352,6 +352,11 @@ bool ShaderConfig::load_passes()
         p.enabled = e["enabled"].str();
         p.requires_data = e["requires_data"].type == json::Value::Bool && e["requires_data"].b;
         p.depth_projection = e["depth_projection"].type == json::Value::Bool && e["depth_projection"].b;
+        const auto vr = e["vr"].str();
+        if (vr == "screen")
+            p.vr = VrPass::screen;
+        else if (vr == "scene")
+            p.vr = VrPass::scene;
         p.spray_exposure = e["spray_exposure"].type == json::Value::Bool && e["spray_exposure"].b;
         char probe[256] = {};
         DWORD probe_len = GetEnvironmentVariableA("SWOFTY_DEPTH_PROJECTION_TEST_PASS", probe, sizeof probe);

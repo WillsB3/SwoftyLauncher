@@ -6,14 +6,20 @@
 #include "core/hud/arm_policy.hpp"
 #include "core/hud/hardware_settings.hpp"
 #include "core/runtime/runtime.hpp"
+#include "core/runtime/imports.hpp"
 #include "core/render/stock_lens.hpp"
 
 #include <swofty/mixin.hpp>
+#include <swofty/postfx_vr.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdlib>
+#include <memory>
 #include <string>
 #include <utility>
+#include <unordered_map>
 #include <vector>
 #include "live_spray_readback.inl"
 
@@ -52,22 +58,32 @@ namespace {
 
 Pipeline pipeline;
 
+#include "core/render/postfx/openvr_probe.inl"
+
 void hook_setname(ID3D12Object *o, LPCWSTR name) { pipeline.placement.on_setname(o, name); }
 
 bool hook_barrier(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOURCE_BARRIER *barriers)
 {
+    openvr_probe::observe_barriers(list, n, barriers);
     return pipeline.placement.on_barrier(list, n, barriers);
 }
 
 void hook_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *const *lists, d3d12::ExecPlan &plan)
 {
     pipeline.placement.on_exec(q, n, lists, plan);
+    openvr_probe::observe_exec(q, n, lists, plan);
 }
 
-void hook_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, void *caller) { pipeline.on_present(sc, known, caller); }
+void hook_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, void *caller)
+{
+    if (sc)
+        openvr_probe::observe_present(sc);
+    pipeline.on_present(sc, known, caller);
+}
 
 void hook_reset(ID3D12GraphicsCommandList *list)
 {
+    openvr_probe::observe_reset(list);
     d3d12::depth_writer_reset(list);
     pipeline.placement.on_reset(list);
 }
@@ -413,6 +429,7 @@ void Pipeline::setup()
     if (GetEnvironmentVariableA("SWOFTY_POSTFX_ORDER", v, sizeof v) && v[0])
         placement.order_left = unsigned(std::strtoul(v, nullptr, 10));
     config.refresh_live();
+    openvr_probe::setup();
     const bool declared_spray =
         std::any_of(config.passes.begin(), config.passes.end(), [](const auto &pass) { return pass.spray_exposure; });
     live_spray_readback::init(declared_spray);
@@ -507,7 +524,8 @@ extern "C" __declspec(dllexport) int SwoftyCorePostfxSetData(const char *addon_i
         return -1;
     if (size > DATA_MAX)
         return -2;
-    if (addon_at(__builtin_return_address(0)) != lower(addon_id))
+    HMODULE module = nullptr;
+    if (addon_at(__builtin_return_address(0), &module) != lower(addon_id))
         return -3;
     std::string key = DataStore::key(addon_id, pass);
     {
@@ -515,21 +533,26 @@ extern "C" __declspec(dllexport) int SwoftyCorePostfxSetData(const char *addon_i
         if (!pipeline.recorder.pass_data.is_listed()) {
             bool kept = pipeline.recorder.pass_data.set_early(key, data, size);
             pipeline.recorder.any_data.store(!pipeline.recorder.pass_data.empty(), std::memory_order_relaxed);
+            if (kept)
+                openvr_probe::observe_eye_provider(module, key, pass, size);
             return kept ? 1 : -4;
         }
     }
-    bool known = false, running = false;
+    bool known = false, running = false, scene = false;
     {
         std::lock_guard<std::recursive_mutex> g(pipeline.lock);
         for (const RenderPass &p : pipeline.config.passes)
             if (p.addon_id == addon_id && p.name == pass) {
                 known = true;
+                scene = scene || p.vr == VrPass::scene;
                 running = running || (pipeline.device_armed && !pipeline.broken && !p.off && !p.ruled_off && p.on &&
                                       !pipeline.config.addon_off(p.addon_id) && (!p.requires_data || size));
             }
     }
     if (!known)
         return -4;
+    if (scene)
+        openvr_probe::observe_eye_provider(module, key, pass, size);
     {
         std::lock_guard<std::mutex> g(pipeline.recorder.data_lock);
         pipeline.recorder.pass_data.set(key, data, size);

@@ -19,6 +19,13 @@ class Pipeline;
 // buffer.
 class PassRecorder {
 public:
+    struct Readback {
+        ID3D12Resource *buffer = nullptr;
+        D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
+        ID3D12Fence *fence = nullptr;
+        UINT64 fence_value = 0;
+    };
+
     // Where a frame's passes are recorded: into the game's list at its HUD-less step, or into a slot's own
     // list between the game's lists. The states are the resources' states at that point of the frame.
     struct Where {
@@ -31,6 +38,10 @@ public:
         ID3D12Resource *depth;
         D3D12_RESOURCE_STATES depth_state;
         const char *path;
+        ID3D12Resource *input_picture = nullptr;  // optional same-size image in HOME state
+        ID3D12Resource *output_picture = nullptr; // optional same-size image in HOME state
+        Readback *readback = nullptr;
+        bool depth_copied = false;
     };
 
     explicit PassRecorder(Pipeline &owner) : pipeline(owner) {}
@@ -59,7 +70,8 @@ public:
     // The list of the core's own for a frame whose picture list ends with the back buffer still a render
     // target and draws no HUD, for one whose HUD-less step another list closed, or at Present. True when it ran.
     bool run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D12_RESOURCE_STATES state, ID3D12Resource *hudless,
-                     D3D12_RESOURCE_STATES hudless_state, const char *path);
+                     D3D12_RESOURCE_STATES hudless_state, const char *path, ID3D12Resource *input_picture = nullptr,
+                     ID3D12Resource *output_picture = nullptr, Readback *readback = nullptr, bool depth_copied = false);
 
 private:
     void pack_data(Slot &s, const std::vector<int> &live, std::vector<UINT> &offsets, std::vector<UINT> &sizes,

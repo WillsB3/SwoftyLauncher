@@ -48,6 +48,8 @@ pub struct PostFxPass {
     pub requires_data: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub depth_projection: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vr: Option<crate::manifest::PostFxVr>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub spray_exposure: bool,
     pub addon_id: String,

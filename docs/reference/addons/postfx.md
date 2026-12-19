@@ -316,6 +316,16 @@ Set `"depth_projection": true` on a manifest pass that needs to compare its own 
 
 Check the helper's return value before using the coefficients. It returns false when the scene depth or its projection cannot be resolved, including in the launcher preview and on unsupported game builds. The initial implementation supports F1 25 Steam depot 26566308. A valid depth texture can still have unavailable coefficients. The projection request defaults to false, and the bytes returned by `data_size()` and `data_uint()` still describe the addon's own payload.
 
+### OpenVR eye images
+
+On F1 25 Steam depot 26566308, a PostFX pass can opt in to the cockpit's OpenVR eye images with `"vr": "screen"` or `"vr": "scene"`. These passes also run in the ordinary desktop pipeline according to their existing view and option filters. VR passes write the eye picture, may read static image inputs, and cannot use generated addon textures, previous pictures or spray exposure. The eye path currently supports separate full-image RGBA8 Direct3D 12 submissions, including the game's desktop mirror placement. Unsupported submissions fall back to the game's own headset images.
+
+- `screen` passes use their normal addon payload in both eyes. For a head-fixed effect, `option(16)` is 0 on the desktop or 1/2 for the left/right eye. Options 17–20 are the eye's raw frustum tangents (left, right, top, bottom), 21–26 are the first two rows of its eye-to-head rotation, 27–29 are the eye-to-head translation in metres and 30–31 are the common frustum extents. The third rotation row is the cross product of the first two. The VR path supplies these parameters independently of the manifest's 16 options.
+- `scene` passes require `depth_projection` and `requires_data`. Their native data producer exports `SwoftyPostfxEyeData` from the DLL that calls the ordinary PostFX data setter. Include `swofty/postfx_vr.h` for the callback signature and camera layout. For each eye, the callback receives the camera associated with the depth texture and writes that eye's native payload. The callback is invoked while the ordinary pass's data is nonempty, may return zero, must be thread-safe and may not call the PostFX data setter. Its bytes are temporary and copied by the core.
+- Scene passes run at the eye image copy while its depth is available. Screen passes run later at the ready image on the game's rendering queue. Scene results are published only when both eyes have matching pass selections and separate proven depth generations. Arrange a scene pass before the screen passes it should appear beneath in the desktop pipeline as well.
+
+The VR path activates automatically on compatible OpenVR submissions. `SWOFTY_VR=0` disables it for troubleshooting, and `SWOFTY_VR_SUBMIT_TRACE=1` enables detailed eye and mirror placement logs.
+
 ## Data from the addon's code
 
 An addon with native code can give its passes bytes every frame: values a manifest option can't carry, such as a camera, positions or lines to draw. `swofty/postfx.hpp` has the call, and the pass reads the bytes with `data_size()` and `data_uint()`:
