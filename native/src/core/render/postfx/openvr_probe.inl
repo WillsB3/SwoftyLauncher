@@ -37,17 +37,25 @@ std::mutex interface_lock;
 std::atomic<uint64_t> submits{0};
 std::atomic<ID3D12Resource *> eye_resources[2]{};
 std::atomic<ID3D12CommandQueue *> eye_queues[2]{};
+std::atomic<bool> eye_supported[2]{};
 std::atomic<ULONGLONG> interface_checked{0};
 bool enabled = false;
 bool eye_effect = false;
 bool mirror_fix = false;
 bool stereo_fit = false;
+bool render_eye = false;
 std::unique_ptr<Pipeline> eye_pipeline;
 ID3D12CommandQueue *eye_queue = nullptr;
 EyeGeometry eye_geometry[2]{};
 float reference_x = 0, reference_y = 0;
 ULONGLONG geometry_checked = 0;
 bool geometry_valid = false;
+struct ReadyEye {
+    ID3D12Resource *resource = nullptr;
+    int eye = -1;
+};
+std::mutex ready_lock;
+std::unordered_map<ID3D12GraphicsCommandList *, std::array<ReadyEye, 2>> ready_lists;
 
 bool cockpit()
 {
@@ -67,6 +75,9 @@ uint64_t describe(int eye, const Texture *texture, int array_index, const Textur
     const auto &image = *static_cast<const DirectX12Texture *>(texture->handle);
     if (!image.resource || !image.queue || eye < 0 || eye > 1)
         return n;
+    if (image.resource != eye_resources[eye].load(std::memory_order_relaxed) ||
+        image.queue != eye_queues[eye].load(std::memory_order_relaxed))
+        eye_supported[eye].store(false, std::memory_order_relaxed);
     eye_resources[eye].store(image.resource, std::memory_order_relaxed);
     eye_queues[eye].store(image.queue, std::memory_order_relaxed);
     if (n <= 12 || cockpit()) {
@@ -130,6 +141,15 @@ bool prepare_eye_pipeline()
     return !config.passes.empty();
 }
 
+bool eligible_resource(ID3D12Resource *resource)
+{
+    if (!resource)
+        return false;
+    const auto d = resource->GetDesc();
+    return d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.DepthOrArraySize == 1 && d.MipLevels == 1 &&
+           d.SampleDesc.Count == 1 && d.SampleDesc.Quality == 0 && view_format(d.Format) == DXGI_FORMAT_R8G8B8A8_UNORM;
+}
+
 bool eligible_eye(int eye, const Texture *texture, int index, const TextureBounds *bounds, uint32_t flags)
 {
     if (!texture || texture->type != 4 || !texture->handle || texture->colour_space == 2 || eye < 0 || eye > 1 || (flags & 1) ||
@@ -141,9 +161,7 @@ bool eligible_eye(int eye, const Texture *texture, int index, const TextureBound
         image.queue != eye_queues[1 - eye].load(std::memory_order_relaxed) ||
         image.queue->GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT)
         return false;
-    const auto d = image.resource->GetDesc();
-    return d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && d.DepthOrArraySize == 1 && d.MipLevels == 1 &&
-           d.SampleDesc.Count == 1 && d.SampleDesc.Quality == 0 && view_format(d.Format) == DXGI_FORMAT_R8G8B8A8_UNORM;
+    return eligible_resource(image.resource);
 }
 
 bool query_eye_geometry()
@@ -215,9 +233,23 @@ void set_eye_options(RenderPass &pass, int eye)
     p[15] = reference_y;
 }
 
-void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const TextureBounds *bounds, uint32_t flags)
+void refresh_geometry()
 {
-    if (!eye_effect || !cockpit() || !eligible_eye(eye, texture, index, bounds, flags))
+    if (!stereo_fit || (geometry_checked && GetTickCount64() - geometry_checked < 1000))
+        return;
+    const bool first = !geometry_checked;
+    geometry_checked = GetTickCount64();
+    const bool valid = query_eye_geometry();
+    if (first || valid != geometry_valid)
+        swofty::log("[vr-geometry] valid=%d reference=%.5f,%.5f eye_offsets=%.5f,%.5f", valid, reference_x, reference_y,
+                    eye_geometry[0].transform.m[0][3], eye_geometry[1].transform.m[0][3]);
+    geometry_valid = valid;
+}
+
+void draw_eye_resource(uint64_t n, int eye, ID3D12Resource *resource, ID3D12CommandQueue *queue, const char *route)
+{
+    if (!eye_effect || !cockpit() || !eligible_resource(resource) || !queue ||
+        queue->GetDesc().Type != D3D12_COMMAND_LIST_TYPE_DIRECT)
         return;
     // The eye recorder owns separate GPU working textures and fences. It reads the primary pipeline's
     // eligibility, live options and native data. Depth-dependent passes need a per-eye depth association.
@@ -230,19 +262,11 @@ void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const Text
     }
     if (eye_pipeline->broken)
         return;
-    const auto &image = *static_cast<const DirectX12Texture *>(texture->handle);
-    if (eye_queue && eye_queue != image.queue)
+    if (eye_queue && eye_queue != queue)
         return;
-    eye_queue = image.queue;
-    if (stereo_fit && (!geometry_checked || GetTickCount64() - geometry_checked >= 1000)) {
-        const bool first = !geometry_checked;
-        geometry_checked = GetTickCount64();
-        const bool valid = query_eye_geometry();
-        if (first || valid != geometry_valid)
-            swofty::log("[vr-geometry] valid=%d reference=%.5f,%.5f eye_offsets=%.5f,%.5f", valid, reference_x, reference_y,
-                        eye_geometry[0].transform.m[0][3], eye_geometry[1].transform.m[0][3]);
-        geometry_valid = valid;
-    }
+    eye_queue = queue;
+    if (!render_eye)
+        refresh_geometry();
     unsigned data_bytes = 0;
     {
         // The addon's data producer can write independently of the main pipeline lock.
@@ -266,16 +290,34 @@ void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const Text
     eye_pipeline->frame_count = pipeline.frame_count;
     eye_pipeline->fg_on.store(false);
     eye_pipeline->report.trace = FrameReport::Trace{};
-    const bool drawn = eye_pipeline->recorder.run_between(image.queue, image.resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                          nullptr, D3D12_RESOURCE_STATE_COMMON, "before OpenVR Submit");
-    swofty::log("[vr-eye-postfx] n=%llu eye=%d drawn=%d resource=%p passes=%u data_bytes=%u", static_cast<unsigned long long>(n),
-                eye, drawn, static_cast<void *>(image.resource), eye_pipeline->report.trace.ran, data_bytes);
+    const bool drawn = eye_pipeline->recorder.run_between(queue, resource, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                                                          D3D12_RESOURCE_STATE_COMMON, route);
+    swofty::log("[vr-eye-postfx] n=%llu eye=%d drawn=%d resource=%p passes=%u data_bytes=%u queue=%p route=%s",
+                static_cast<unsigned long long>(n), eye, drawn, static_cast<void *>(resource), eye_pipeline->report.trace.ran,
+                data_bytes, static_cast<void *>(queue), route);
+    if (render_eye)
+        swofty::log("[vr-eye-depth-observed] n=%llu eye=%d depth=%p state=%x", static_cast<unsigned long long>(n), eye,
+                    static_cast<void *>(pipeline.placement.depth_res), unsigned(pipeline.placement.depth_state));
+}
+
+void draw_eye(uint64_t n, int eye, const Texture *texture, int index, const TextureBounds *bounds, uint32_t flags)
+{
+    if (render_eye || !eye_effect || !eligible_eye(eye, texture, index, bounds, flags))
+        return;
+    const auto &image = *static_cast<const DirectX12Texture *>(texture->handle);
+    draw_eye_resource(n, eye, image.resource, image.queue, "submit");
 }
 
 void note_mirror_submit(int result, const Texture *texture)
 {
-    if (mirror_fix && !result && texture && texture->type == 4 && texture->handle)
-        pipeline.vr_mirror_at.store(GetTickCount64(), std::memory_order_relaxed);
+    if (!result && texture && texture->type == 4 && texture->handle) {
+        if (mirror_fix)
+            pipeline.vr_mirror_at.store(GetTickCount64(), std::memory_order_relaxed);
+        if (render_eye && stereo_fit) {
+            std::lock_guard<std::recursive_mutex> hold(pipeline.lock);
+            refresh_geometry();
+        }
+    }
 }
 
 int submit(void *self, int eye, const Texture *texture, const TextureBounds *bounds, uint32_t flags)
@@ -283,6 +325,8 @@ int submit(void *self, int eye, const Texture *texture, const TextureBounds *bou
     const auto n = describe(eye, texture, -1, bounds, flags);
     draw_eye(n, eye, texture, -1, bounds, flags);
     const int result = submit_original.load()(self, eye, texture, bounds, flags);
+    if (eye >= 0 && eye < 2)
+        eye_supported[eye].store(!result && eligible_eye(eye, texture, -1, bounds, flags), std::memory_order_relaxed);
     note_mirror_submit(result, texture);
     if (result || n <= 12 || cockpit())
         swofty::log("[vr-submit] n=%llu result=%d", static_cast<unsigned long long>(n), result);
@@ -294,6 +338,8 @@ int submit_array(void *self, int eye, const Texture *texture, uint32_t index, co
     const auto n = describe(eye, texture, int(index), bounds, flags);
     draw_eye(n, eye, texture, int(index), bounds, flags);
     const int result = submit_array_original.load()(self, eye, texture, index, bounds, flags);
+    if (eye >= 0 && eye < 2)
+        eye_supported[eye].store(!result && eligible_eye(eye, texture, int(index), bounds, flags), std::memory_order_relaxed);
     note_mirror_submit(result, texture);
     if (result || n <= 12 || cockpit())
         swofty::log("[vr-submit] n=%llu result=%d", static_cast<unsigned long long>(n), result);
@@ -336,6 +382,23 @@ void observe_barriers(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOU
         const bool eye = b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ||
                          b.Transition.pResource == eye_resources[1].load(std::memory_order_relaxed);
         const uint8_t watched = pipeline.watched.bits(b.Transition.pResource);
+        if (render_eye && eye) {
+            const int index = b.Transition.pResource == eye_resources[0].load(std::memory_order_relaxed) ? 0 : 1;
+            std::lock_guard<std::mutex> lock(ready_lock);
+            // Only the game's COPY_DEST -> shader-read handoff completes a new eye image.
+            // SteamVR's own later COPY_SOURCE transitions are deliberately excluded.
+            if (eye_supported[index].load(std::memory_order_relaxed) &&
+                b.Transition.StateBefore == D3D12_RESOURCE_STATE_COPY_DEST &&
+                b.Transition.StateAfter == D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE &&
+                b.Flags == D3D12_RESOURCE_BARRIER_FLAG_NONE &&
+                b.Transition.Subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES) {
+                ready_lists[list][index] = {b.Transition.pResource, index};
+            } else {
+                auto it = ready_lists.find(list);
+                if (it != ready_lists.end())
+                    it->second[index] = {};
+            }
+        }
         if (eye)
             swofty::log("[vr-barrier] n=%llu list=%p res=%p sub=%u before=%x after=%x flags=%x",
                         static_cast<unsigned long long>(submits.load(std::memory_order_relaxed)), static_cast<void *>(list),
@@ -346,6 +409,38 @@ void observe_barriers(ID3D12GraphicsCommandList *list, UINT n, const D3D12_RESOU
                         static_cast<unsigned long long>(submits.load(std::memory_order_relaxed)), static_cast<void *>(list),
                         static_cast<void *>(b.Transition.pResource), unsigned(b.Transition.StateBefore),
                         unsigned(b.Transition.StateAfter), unsigned(b.Flags));
+    }
+}
+
+void observe_reset(ID3D12GraphicsCommandList *list)
+{
+    if (!render_eye)
+        return;
+    std::lock_guard<std::mutex> lock(ready_lock);
+    ready_lists.erase(list);
+}
+
+void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *lists, d3d12::ExecPlan &plan)
+{
+    if (!render_eye || !lists || !n)
+        return;
+    std::lock_guard<std::mutex> lock(ready_lock);
+    for (UINT i = 0; i < n; ++i) {
+        auto *list = reinterpret_cast<ID3D12GraphicsCommandList *>(lists[i]);
+        auto it = ready_lists.find(list);
+        if (it == ready_lists.end())
+            continue;
+        if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+            for (const auto &ready : it->second)
+                if (ready.resource)
+                    plan.after(i, [ready](ID3D12CommandQueue *q) {
+                        if (!eye_supported[ready.eye].load(std::memory_order_relaxed) ||
+                            ready.resource != eye_resources[ready.eye].load(std::memory_order_relaxed))
+                            return;
+                        draw_eye_resource(submits.load(std::memory_order_relaxed), ready.eye, ready.resource, q, "render");
+                    });
+        }
+        ready_lists.erase(it);
     }
 }
 
@@ -400,10 +495,13 @@ void setup()
     eye_effect = GetEnvironmentVariableA("SWOFTY_VR_EYE_POSTFX", value, sizeof value) && value[0] == '1';
     mirror_fix = GetEnvironmentVariableA("SWOFTY_VR_FIX_MIRROR", value, sizeof value) && value[0] == '1';
     stereo_fit = GetEnvironmentVariableA("SWOFTY_VR_STEREO_FIT", value, sizeof value) && value[0] == '1';
+    render_eye = GetEnvironmentVariableA("SWOFTY_VR_RENDER_QUEUE_POSTFX", value, sizeof value) && value[0] == '1';
+    eye_effect |= render_eye;
     enabled |= eye_effect || mirror_fix;
     if (!enabled)
         return;
-    swofty::log("[vr-submit] observer enabled, eye PostFX=%d mirror fix=%d stereo fit=%d", eye_effect, mirror_fix, stereo_fit);
+    swofty::log("[vr-submit] observer enabled, eye PostFX=%d mirror fix=%d stereo fit=%d render queue=%d", eye_effect, mirror_fix,
+                stereo_fit, render_eye);
     d3d12::on_texture_copy(observe_copy);
     HMODULE module = GetModuleHandleW(L"openvr_api.dll");
     if (!module)
