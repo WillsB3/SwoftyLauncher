@@ -10,6 +10,7 @@
 #include "core/render/stock_lens.hpp"
 
 #include <swofty/mixin.hpp>
+#include <swofty/postfx_vr.h>
 
 #include <algorithm>
 #include <array>
@@ -532,23 +533,26 @@ extern "C" __declspec(dllexport) int SwoftyCorePostfxSetData(const char *addon_i
         if (!pipeline.recorder.pass_data.is_listed()) {
             bool kept = pipeline.recorder.pass_data.set_early(key, data, size);
             pipeline.recorder.any_data.store(!pipeline.recorder.pass_data.empty(), std::memory_order_relaxed);
+            if (kept)
+                openvr_probe::observe_eye_provider(module, key, pass, size);
             return kept ? 1 : -4;
         }
     }
-    bool known = false, running = false;
+    bool known = false, running = false, scene = false;
     {
         std::lock_guard<std::recursive_mutex> g(pipeline.lock);
         for (const RenderPass &p : pipeline.config.passes)
             if (p.addon_id == addon_id && p.name == pass) {
                 known = true;
+                scene = scene || p.vr == VrPass::scene;
                 running = running || (pipeline.device_armed && !pipeline.broken && !p.off && !p.ruled_off && p.on &&
                                       !pipeline.config.addon_off(p.addon_id) && (!p.requires_data || size));
             }
     }
     if (!known)
         return -4;
-    if (std::string_view(addon_id) == "wills.helmet-overlay" && std::string_view(pass) == "tear-off-film")
-        openvr_probe::observe_film_provider(module, size);
+    if (scene)
+        openvr_probe::observe_eye_provider(module, key, pass, size);
     {
         std::lock_guard<std::mutex> g(pipeline.recorder.data_lock);
         pipeline.recorder.pass_data.set(key, data, size);

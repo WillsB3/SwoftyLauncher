@@ -26,6 +26,7 @@ struct DepthProjectionUpload {
 struct PendingDepthProjection;
 using PendingDepthProjectionPtr = std::shared_ptr<PendingDepthProjection>;
 bool depth_writer_active();
+void depth_writer_capture_eye_camera();
 PendingDepthProjectionPtr depth_writer_read(ID3D12GraphicsCommandList *list, ID3D12Resource *depth, bool copied,
                                             DepthProjectionUpload *upload);
 void depth_writer_abandon(PendingDepthProjectionPtr &pending);

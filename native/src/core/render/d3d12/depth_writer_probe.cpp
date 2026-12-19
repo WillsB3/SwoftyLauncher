@@ -139,6 +139,7 @@ Hooks hooks;
 std::atomic<bool> enabled = false;
 bool profile_hooks = false;
 bool trace_eye_scene = false;
+std::atomic<bool> capture_eye_camera{false};
 
 #define DEPTH_PROFILE(name)                                                                                                      \
     static const uint32_t profile_id = profile_hooks ? perf::probe("depth writer", name) : 0;                                    \
@@ -591,7 +592,7 @@ std::optional<Coefficients> read_projection(D3D12_GPU_VIRTUAL_ADDRESS cbv)
 // Keep only a small prefix of the known g_scene buffer and never read a freed mapping later.
 void capture_eye_scene(D3D12_GPU_VIRTUAL_ADDRESS cbv, DepthGeneration &state)
 {
-    if (!trace_eye_scene || !state.scene_snapshot.empty())
+    if ((!trace_eye_scene && !capture_eye_camera.load(std::memory_order_relaxed)) || !state.scene_snapshot.empty())
         return;
     constexpr SIZE_T bytes = 0x800;
     for (const auto &[resource, region] : mappings) {
@@ -933,9 +934,19 @@ bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, D
 {
     std::lock_guard lock(mutex);
     const auto it = generations.find(depth);
+    const auto reject = [&](const char *reason) {
+        if (trace_eye_scene)
+            swofty::log("[vr-depth-camera-reject] resource=%p clear=%llu reason=%s", static_cast<void *>(depth),
+                        it == generations.end() ? 0ull : static_cast<unsigned long long>(it->second.clear_submit), reason);
+        return false;
+    };
     if (it == generations.end() || it->second.queue != queue || it->second.unknown || !it->second.projection ||
         it->second.scene_snapshot.size() < 640 / sizeof(float))
-        return false;
+        return reject(it == generations.end()     ? "missing-generation"
+                      : it->second.queue != queue ? "queue"
+                      : it->second.unknown        ? "unknown-writer"
+                      : !it->second.projection    ? "missing-projection"
+                                                  : "missing-camera");
     const auto &state = it->second;
     const auto &scene = state.scene_snapshot;
     std::copy_n(scene.data() + 448 / sizeof(float), 16, camera.world_to_camera.begin());
@@ -943,23 +954,23 @@ bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, D
     std::copy_n(scene.data() + 576 / sizeof(float), 16, camera.projection.begin());
     for (const auto *matrix : {&camera.world_to_camera, &camera.camera_to_world, &camera.projection})
         if (!std::all_of(matrix->begin(), matrix->end(), [](float value) { return std::isfinite(value); }))
-            return false;
+            return reject("non-finite");
     const auto &p = camera.projection;
     if (!(p[0] > 0 && p[5] > 0 && p[11] == -1 && p[14] > 0 && p[15] == 0) ||
         Coefficients{p[10], p[11], p[14], p[15]} != *state.projection)
-        return false;
+        return reject("projection");
     auto &view = camera.world_to_camera;
     auto &inverse = camera.camera_to_world;
     for (const auto *matrix : {&view, &inverse})
         if ((*matrix)[3] != 0 || (*matrix)[7] != 0 || (*matrix)[11] != 0 || std::abs((*matrix)[15] - 1) > .00001f)
-            return false;
+            return reject("affine");
     for (unsigned row = 0; row < 4; ++row) {
         for (unsigned col = 0; col < 4; ++col) {
             double value = 0;
             for (unsigned k = 0; k < 4; ++k)
                 value += double(view[row * 4 + k]) * inverse[k * 4 + col];
             if (std::abs(value - double(row == col)) > .005)
-                return false;
+                return reject("inverse");
         }
     }
     view[15] = inverse[15] = 1;
@@ -1047,5 +1058,7 @@ bool arm_depth_writer_probe(DepthResourceFilter filter)
     std::call_once(arm, [filter] { install_depth_writer_probe(filter); });
     return enabled.load(std::memory_order_acquire);
 }
+
+void depth_writer_capture_eye_camera() { capture_eye_camera.store(true, std::memory_order_relaxed); }
 
 }

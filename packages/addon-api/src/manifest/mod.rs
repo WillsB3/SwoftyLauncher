@@ -33,7 +33,7 @@ pub use operations::{FileEntry, NativePlugin, Operations, RouteOp, ScreenOp};
 pub use options::{AddonOption, Binds, Choice, OptionType};
 pub use postfx::{
     POSTFX_FORMATS, POSTFX_INPUTS, POSTFX_KEYS, POSTFX_OPTIONS, POSTFX_RESERVED, POSTFX_SKIPS, POSTFX_VIEWS,
-    PassValue, PostFx, PostFxTexture, PostFxWhen, placeholders, postfx_key_ok,
+    PassValue, PostFx, PostFxTexture, PostFxVr, PostFxWhen, placeholders, postfx_key_ok,
 };
 pub use shader::{Shader, ShaderConfigDecl, Strength};
 pub use validate::{https_url, relative_inside, valid_id, valid_screen_name};

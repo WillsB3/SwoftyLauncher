@@ -20,6 +20,15 @@ fn a_postfx_pass_is_checked_before_it_installs() {
     assert_eq!(m.postfx[0].order, -1);
     assert!(!m.postfx[0].requires_data);
     assert!(!m.postfx[0].spray_exposure);
+    assert_eq!(m.postfx[0].vr, None);
+    let stereo = with(
+        r#"[{ "shader": "fx/screen.hlsl", "vr": "screen" },
+            { "shader": "fx/scene.hlsl", "vr": "scene", "requires_data": true, "depth_projection": true }]"#,
+        r#"["postfx"]"#,
+    )
+    .unwrap();
+    assert_eq!(stereo.postfx[0].vr, Some(PostFxVr::Screen));
+    assert_eq!(stereo.postfx[1].vr, Some(PostFxVr::Scene));
     let gated = with(
         r#"[{ "shader": "fx/grain.hlsl", "requires_data": true, "spray_exposure": true }]"#,
         r#"["postfx"]"#,
@@ -30,6 +39,18 @@ fn a_postfx_pass_is_checked_before_it_installs() {
     assert_eq!(ExperimentalFeature::Postfx.name(), "postfx");
     let err = |postfx: &str| with(postfx, r#"["postfx"]"#).unwrap_err();
     let at = |msg: &str| format!("invalid manifest: author.fx: postfx[0]: {msg}");
+    assert_eq!(
+        err(r#"[{ "shader": "fx/g.hlsl", "vr": "scene", "requires_data": true }]"#),
+        at("VR scene passes require depth_projection and requires_data")
+    );
+    assert_eq!(
+        err(r#"[{ "shader": "fx/g.hlsl", "vr": "screen", "depth_projection": true }]"#),
+        at("VR screen passes cannot request scene depth projection")
+    );
+    assert_eq!(
+        err(r#"[{ "shader": "fx/g.hlsl", "vr": "screen", "inputs": ["previous"] }]"#),
+        at("VR passes must write the eye picture and may only read static image inputs")
+    );
     assert_eq!(
         with(r#"[{ "shader": "fx/grain.hlsl" }]"#, "[]").unwrap_err(),
         at(r#"list "postfx" in experimental_features to use it"#)
