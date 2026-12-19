@@ -81,6 +81,14 @@ struct ReadyEye {
     int eye = -1;
     D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
 };
+struct PendingEye {
+    ReadyEye ready;
+    ID3D12CommandQueue *queue = nullptr;
+    uint64_t serial = 0;
+};
+PendingEye pending_eye;
+std::atomic<unsigned> pending_eye_mask{0};
+std::atomic<bool> pending_eye_invalidated{false};
 std::mutex ready_lock;
 std::unordered_map<ID3D12GraphicsCommandList *, std::array<ReadyEye, 2>> ready_lists;
 std::unordered_map<ID3D12GraphicsCommandList *, unsigned> eye_touches;
@@ -410,6 +418,43 @@ void draw_eye_resource(uint64_t n, int eye, ID3D12Resource *resource, ID3D12Comm
                     static_cast<void *>(pipeline.placement.depth_res), unsigned(pipeline.placement.depth_state));
 }
 
+void draw_ready_eye(uint64_t serial, const ReadyEye &ready, ID3D12CommandQueue *queue, bool join_allowed)
+{
+    std::lock_guard<std::recursive_mutex> hold(pipeline.lock);
+    if (pending_eye.ready.resource) {
+        const auto &pending = pending_eye;
+        const bool pair = join_allowed && pending.serial == serial && pending.queue == queue && pending.ready.eye != ready.eye &&
+                          !pending_eye_invalidated.load(std::memory_order_acquire) &&
+                          pending.ready.resource == eye_resources[pending.ready.eye].load(std::memory_order_relaxed) &&
+                          eye_supported[pending.ready.eye].load(std::memory_order_relaxed);
+        pending_eye_mask.store(0, std::memory_order_release);
+        if (pair) {
+            swofty::log("[vr-film-join] n=%llu first=%d second=%d", static_cast<unsigned long long>(serial), pending.ready.eye,
+                        ready.eye);
+            draw_eye_resource(serial, pending.ready.eye, pending.ready.resource, queue, "render");
+        } else {
+            swofty::log("[vr-film-join] n=%llu skipped-pending=%d previous=%llu invalidated=%d",
+                        static_cast<unsigned long long>(serial), pending.ready.eye,
+                        static_cast<unsigned long long>(pending.serial), pending_eye_invalidated.load());
+            film_pair_serial = serial;
+            film_pair_valid = false;
+        }
+        postfx::hold(pending_eye.ready.resource, nullptr);
+    } else if (render_film && join_allowed && film_pair_serial != serial &&
+               (film_active.load(std::memory_order_acquire) || staged_film[0].serial == serial ||
+                staged_film[1].serial == serial)) {
+        pending_eye.ready.eye = ready.eye;
+        pending_eye.ready.state = ready.state;
+        postfx::hold(pending_eye.ready.resource, ready.resource);
+        pending_eye.queue = queue;
+        pending_eye.serial = serial;
+        pending_eye_invalidated.store(false, std::memory_order_relaxed);
+        pending_eye_mask.store(1u << ready.eye, std::memory_order_release);
+        return;
+    }
+    draw_eye_resource(serial, ready.eye, ready.resource, queue, "render");
+}
+
 void observe_film_provider(HMODULE module, uint32_t size)
 {
     if (!render_film)
@@ -671,6 +716,8 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
     for (UINT i = 0; i < n; ++i) {
         auto *list = reinterpret_cast<ID3D12GraphicsCommandList *>(lists[i]);
         if (auto found = eye_touches.find(list); found != eye_touches.end()) {
+            if (found->second & pending_eye_mask.load(std::memory_order_acquire))
+                pending_eye_invalidated.store(true, std::memory_order_release);
             for (int eye = 0; eye < 2; ++eye)
                 if (found->second & (1u << eye))
                     last_touch[eye] = int(i);
@@ -730,7 +777,8 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
                     images.size(), paired);
     for (const auto &image : images) {
         const auto at = paired ? images.back().index : image.index;
-        plan.after(at, [image](ID3D12CommandQueue *q) {
+        const bool join_allowed = paired || (images.size() == 1 && last_touch[image.eye.eye] == int(image.index));
+        plan.after(at, [image, join_allowed](ID3D12CommandQueue *q) {
             const auto &ready = image.eye;
             const auto &depth = image.depth;
             if (!eye_supported[ready.eye].load(std::memory_order_relaxed) ||
@@ -744,7 +792,7 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
                 if (depth.resource && !depth.ambiguous)
                     d3d12::depth_writer_trace_eye(q, depth.resource, ready.eye, serial);
             }
-            draw_eye_resource(serial, ready.eye, ready.resource, q, "render");
+            draw_ready_eye(serial, ready, q, join_allowed);
         });
     }
 }
