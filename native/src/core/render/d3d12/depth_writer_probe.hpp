@@ -31,6 +31,11 @@ PendingDepthProjectionPtr depth_writer_read(ID3D12GraphicsCommandList *list, ID3
 void depth_writer_abandon(PendingDepthProjectionPtr &pending);
 void depth_writer_trace_next(unsigned limit);
 void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, int eye, uint64_t submission, bool copy = false);
+struct DepthEyeCamera {
+    std::array<float, 16> world_to_camera, camera_to_world, projection;
+    uint64_t generation = 0;
+};
+bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, DepthEyeCamera &camera);
 void depth_writer_reset(ID3D12GraphicsCommandList *list);
 
 }

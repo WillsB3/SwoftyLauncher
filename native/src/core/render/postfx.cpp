@@ -523,7 +523,8 @@ extern "C" __declspec(dllexport) int SwoftyCorePostfxSetData(const char *addon_i
         return -1;
     if (size > DATA_MAX)
         return -2;
-    if (addon_at(__builtin_return_address(0)) != lower(addon_id))
+    HMODULE module = nullptr;
+    if (addon_at(__builtin_return_address(0), &module) != lower(addon_id))
         return -3;
     std::string key = DataStore::key(addon_id, pass);
     {
@@ -546,6 +547,8 @@ extern "C" __declspec(dllexport) int SwoftyCorePostfxSetData(const char *addon_i
     }
     if (!known)
         return -4;
+    if (std::string_view(addon_id) == "wills.helmet-overlay" && std::string_view(pass) == "tear-off-film")
+        openvr_probe::observe_film_provider(module, size);
     {
         std::lock_guard<std::mutex> g(pipeline.recorder.data_lock);
         pipeline.recorder.pass_data.set(key, data, size);

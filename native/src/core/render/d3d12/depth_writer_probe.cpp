@@ -929,6 +929,44 @@ void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, in
     }
 }
 
+bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, DepthEyeCamera &camera)
+{
+    std::lock_guard lock(mutex);
+    const auto it = generations.find(depth);
+    if (it == generations.end() || it->second.queue != queue || it->second.unknown || !it->second.projection ||
+        it->second.scene_snapshot.size() < 640 / sizeof(float))
+        return false;
+    const auto &state = it->second;
+    const auto &scene = state.scene_snapshot;
+    std::copy_n(scene.data() + 448 / sizeof(float), 16, camera.world_to_camera.begin());
+    std::copy_n(scene.data() + 512 / sizeof(float), 16, camera.camera_to_world.begin());
+    std::copy_n(scene.data() + 576 / sizeof(float), 16, camera.projection.begin());
+    for (const auto *matrix : {&camera.world_to_camera, &camera.camera_to_world, &camera.projection})
+        if (!std::all_of(matrix->begin(), matrix->end(), [](float value) { return std::isfinite(value); }))
+            return false;
+    const auto &p = camera.projection;
+    if (!(p[0] > 0 && p[5] > 0 && p[11] == -1 && p[14] > 0 && p[15] == 0) ||
+        Coefficients{p[10], p[11], p[14], p[15]} != *state.projection)
+        return false;
+    auto &view = camera.world_to_camera;
+    auto &inverse = camera.camera_to_world;
+    for (const auto *matrix : {&view, &inverse})
+        if ((*matrix)[3] != 0 || (*matrix)[7] != 0 || (*matrix)[11] != 0 || std::abs((*matrix)[15] - 1) > .00001f)
+            return false;
+    for (unsigned row = 0; row < 4; ++row) {
+        for (unsigned col = 0; col < 4; ++col) {
+            double value = 0;
+            for (unsigned k = 0; k < 4; ++k)
+                value += double(view[row * 4 + k]) * inverse[k * 4 + col];
+            if (std::abs(value - double(row == col)) > .005)
+                return false;
+        }
+    }
+    view[15] = inverse[15] = 1;
+    camera.generation = state.clear_submit;
+    return true;
+}
+
 void depth_writer_reset(ID3D12GraphicsCommandList *list)
 {
     DEPTH_PROFILE("list reset");
@@ -946,7 +984,8 @@ static bool install_depth_writer_probe(DepthResourceFilter filter)
 {
     char profile[8] = {};
     profile_hooks = GetEnvironmentVariableA("SWOFTY_DEPTH_WRITER_PROFILE", profile, sizeof profile) && profile[0] == '1';
-    trace_eye_scene = GetEnvironmentVariableA("SWOFTY_VR_FILM_DEPTH_TRACE", profile, sizeof profile) && profile[0] == '1';
+    trace_eye_scene = (GetEnvironmentVariableA("SWOFTY_VR_FILM_DEPTH_TRACE", profile, sizeof profile) && profile[0] == '1') ||
+                      (GetEnvironmentVariableA("SWOFTY_VR_FILM", profile, sizeof profile) && profile[0] == '1');
     ID3D12Device *device = probe_device();
     if (!device)
         return false;
