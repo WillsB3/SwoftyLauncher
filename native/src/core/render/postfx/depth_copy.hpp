@@ -30,6 +30,12 @@ public:
     // A place without readable depth asks for the copy: copies go on being made, and the copy is returned when
     // the game wrote its depth buffer this frame or the one before.
     ID3D12Resource *fresh(unsigned frame_count);
+    // Under the pipeline lock: request copies and return one only for this source.
+    ID3D12Resource *fresh_for(ID3D12Resource *source, unsigned frame_count)
+    {
+        auto *result = fresh(frame_count);
+        return copy_of == source ? result : nullptr;
+    }
 
 private:
     static constexpr unsigned FRAMES = 120;

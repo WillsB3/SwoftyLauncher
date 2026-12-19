@@ -409,7 +409,7 @@ bool PassRecorder::record(const Where &w, int k)
     // Where this place leaves no readable depth (the HUD's list on track), the frame's copy, when the game
     // wrote its depth buffer this frame or the one before. It rests readable: no transition. Copies are made
     // only while passes keep running in such places (depth_copy_until).
-    bool depth_copied = false;
+    bool depth_copied = depth && w.depth_copied;
     if (!depth) {
         if (ID3D12Resource *dc = pipeline.depth_copy.fresh(pipeline.frame_count)) {
             D3D12_RESOURCE_DESC dd = dc->GetDesc();
@@ -593,7 +593,7 @@ bool PassRecorder::record(const Where &w, int k)
 
 bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D12_RESOURCE_STATES state, ID3D12Resource *hudless,
                                D3D12_RESOURCE_STATES hudless_state, const char *path, ID3D12Resource *input_picture,
-                               ID3D12Resource *output_picture, Readback *readback)
+                               ID3D12Resource *output_picture, Readback *readback, bool depth_copied)
 {
     if (!pipeline.gpu.device && !init(back)) {
         pipeline.broken = true;
@@ -619,7 +619,8 @@ bool PassRecorder::run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D1
             path,
             input_picture,
             output_picture,
-            readback};
+            readback,
+            depth_copied};
     bool made = record(w, k);
     if (FAILED(s.list->Close())) {
         pipeline.broken = true;

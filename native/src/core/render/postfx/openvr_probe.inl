@@ -1,4 +1,4 @@
-// Temporary observer and opt-in eye PostFX experiment for the OpenVR interface used by F1 25.
+// Eye PostFX for the OpenVR interface used by F1 25.
 namespace openvr_probe {
 
 struct Texture {
@@ -66,6 +66,8 @@ struct StagedEyeScene {
     uint64_t serial = 0;
     uint64_t generation = 0;
     std::vector<int> passes;
+    std::array<float, 3> camera_position{};
+    bool copied_depth = false;
 };
 StagedEyeScene staged_scene[2];
 uint64_t scene_pair_serial = UINT64_MAX;
@@ -404,6 +406,18 @@ void draw_eye_resource(uint64_t n, int eye, ID3D12Resource *resource, ID3D12Comm
                            staged_scene[0].queue == queue && staged_scene[1].queue == queue &&
                            staged_scene[0].eye_resource == eye_resources[0].load(std::memory_order_relaxed) &&
                            staged_scene[1].eye_resource == eye_resources[1].load(std::memory_order_relaxed);
+        // For a recovered depth generation, also require the saved camera's
+        // position to be separated from the other eye by the actual headset IPD.
+        if (scene_pair_valid && staged_scene[0].copied_depth) {
+            float actual2 = 0, expected2 = 0;
+            for (int axis = 0; axis < 3; ++axis) {
+                const float actual = staged_scene[1].camera_position[axis] - staged_scene[0].camera_position[axis];
+                const float expected = eye_geometry[1].transform.m[axis][3] - eye_geometry[0].transform.m[axis][3];
+                actual2 += actual * actual;
+                expected2 += expected * expected;
+            }
+            scene_pair_valid = geometry_valid && std::abs(std::sqrt(actual2) - std::sqrt(expected2)) < .005f;
+        }
         if (verbose && render_scene && (staged_scene[0].serial == n || staged_scene[1].serial == n))
             swofty::log("[vr-film-pair] n=%llu ready=%d", static_cast<unsigned long long>(n), scene_pair_valid);
         if (scene_pair_valid && !film_readback_dir.empty() && film_capture_count < 3 && n >= last_film_capture + 6) {
@@ -496,7 +510,13 @@ void draw_eye_scene(uint64_t serial, const ReadyEye &ready, const DepthMark &dep
         depth_view(depth_desc.Format) == DXGI_FORMAT_UNKNOWN || (depth_desc.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE))
         return;
     d3d12::DepthEyeCamera camera;
-    if (!d3d12::depth_writer_eye_camera(queue, depth.resource, camera)) {
+    ID3D12Resource *snapshot = nullptr;
+    if (ready.eye == 0) {
+        std::lock_guard<std::recursive_mutex> hold(pipeline.lock);
+        snapshot = pipeline.depth_copy.fresh_for(depth.resource, pipeline.frame_count);
+    }
+    bool copied = false;
+    if (!d3d12::depth_writer_eye_camera(queue, depth.resource, snapshot, camera, copied)) {
         if (verbose)
             swofty::log("[vr-film] n=%llu eye=%d skipped=unproven-camera", static_cast<unsigned long long>(serial), ready.eye);
         return;
@@ -579,11 +599,12 @@ void draw_eye_scene(uint64_t serial, const ReadyEye &ready, const DepthMark &dep
     scene_pipeline->frame_count = pipeline.frame_count;
     scene_pipeline->fg_on.store(false);
     scene_pipeline->report.trace = FrameReport::Trace{};
-    postfx::hold(scene_pipeline->placement.depth_res, depth.resource);
-    scene_pipeline->placement.depth_state = depth.state;
-    const bool drawn = scene_pipeline->recorder.run_between(queue, ready.resource, ready.state, nullptr,
-                                                            D3D12_RESOURCE_STATE_COMMON, "vr-film", nullptr, stage.picture) &&
-                       scene_pipeline->report.trace.ran == live.size();
+    postfx::hold(scene_pipeline->placement.depth_res, copied ? snapshot : depth.resource);
+    scene_pipeline->placement.depth_state = copied ? D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE : depth.state;
+    const bool drawn =
+        scene_pipeline->recorder.run_between(queue, ready.resource, ready.state, nullptr, D3D12_RESOURCE_STATE_COMMON, "vr-film",
+                                             nullptr, stage.picture, nullptr, copied) &&
+        scene_pipeline->report.trace.ran == live.size();
     postfx::hold(scene_pipeline->placement.depth_res, nullptr);
     if (drawn) {
         stage.eye_resource = ready.resource;
@@ -591,12 +612,15 @@ void draw_eye_scene(uint64_t serial, const ReadyEye &ready, const DepthMark &dep
         stage.generation = camera.generation;
         stage.serial = serial;
         stage.passes = live;
+        std::copy_n(camera.camera_to_world.begin() + 12, 3, stage.camera_position.begin());
+        stage.copied_depth = copied;
     }
     if (verbose)
-        swofty::log("[vr-film] n=%llu eye=%d drawn=%d bytes=%zu passes=%zu generation=%llu state=%x camera=%.5f,%.5f,%.5f",
-                    static_cast<unsigned long long>(serial), ready.eye, drawn, total_bytes, live.size(),
-                    static_cast<unsigned long long>(camera.generation), unsigned(ready.state), camera.camera_to_world[12],
-                    camera.camera_to_world[13], camera.camera_to_world[14]);
+        swofty::log(
+            "[vr-film] n=%llu eye=%d drawn=%d bytes=%zu passes=%zu generation=%llu state=%x camera=%.5f,%.5f,%.5f copied=%d",
+            static_cast<unsigned long long>(serial), ready.eye, drawn, total_bytes, live.size(),
+            static_cast<unsigned long long>(camera.generation), unsigned(ready.state), camera.camera_to_world[12],
+            camera.camera_to_world[13], camera.camera_to_world[14], copied);
 }
 
 void note_mirror_submit(int result, const Texture *texture)

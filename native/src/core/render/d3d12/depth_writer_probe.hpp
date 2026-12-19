@@ -36,7 +36,8 @@ struct DepthEyeCamera {
     std::array<float, 16> world_to_camera, camera_to_world, projection;
     uint64_t generation = 0;
 };
-bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, DepthEyeCamera &camera);
+bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, ID3D12Resource *snapshot, DepthEyeCamera &camera,
+                             bool &copied);
 void depth_writer_reset(ID3D12GraphicsCommandList *list);
 
 }

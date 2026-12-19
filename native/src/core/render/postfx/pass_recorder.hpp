@@ -41,6 +41,7 @@ public:
         ID3D12Resource *input_picture = nullptr;  // optional same-size image in HOME state
         ID3D12Resource *output_picture = nullptr; // optional same-size image in HOME state
         Readback *readback = nullptr;
+        bool depth_copied = false;
     };
 
     explicit PassRecorder(Pipeline &owner) : pipeline(owner) {}
@@ -70,7 +71,7 @@ public:
     // target and draws no HUD, for one whose HUD-less step another list closed, or at Present. True when it ran.
     bool run_between(ID3D12CommandQueue *q, ID3D12Resource *back, D3D12_RESOURCE_STATES state, ID3D12Resource *hudless,
                      D3D12_RESOURCE_STATES hudless_state, const char *path, ID3D12Resource *input_picture = nullptr,
-                     ID3D12Resource *output_picture = nullptr, Readback *readback = nullptr);
+                     ID3D12Resource *output_picture = nullptr, Readback *readback = nullptr, bool depth_copied = false);
 
 private:
     void pack_data(Slot &s, const std::vector<int> &live, std::vector<UINT> &offsets, std::vector<UINT> &sizes,
