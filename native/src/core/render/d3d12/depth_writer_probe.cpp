@@ -902,7 +902,7 @@ void depth_writer_submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandLis
     }
 }
 
-void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, int eye, uint64_t submission)
+void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, int eye, uint64_t submission, bool copy)
 {
     if (!trace_eye_scene)
         return;
@@ -910,22 +910,22 @@ void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, in
     auto it = generations.find(depth);
     const bool valid =
         it != generations.end() && it->second.queue == queue && !it->second.unknown && it->second.projection.has_value();
-    swofty::log("[vr-depth-generation] n=%llu eye=%d resource=%p known=%d clear=%llu",
+    swofty::log("[vr-depth-generation] n=%llu eye=%d resource=%p known=%d clear=%llu phase=%s",
                 static_cast<unsigned long long>(submission), eye, static_cast<void *>(depth), valid,
-                valid ? static_cast<unsigned long long>(it->second.clear_submit) : 0ull);
+                valid ? static_cast<unsigned long long>(it->second.clear_submit) : 0ull, copy ? "copy" : "ready");
     if (!valid)
         return;
-    static unsigned captured[2]{};
-    if (eye < 0 || eye > 1 || captured[eye] >= 3 || it->second.scene_snapshot.empty())
+    static unsigned captured[2][2]{};
+    if (eye < 0 || eye > 1 || captured[copy][eye] >= 3 || it->second.scene_snapshot.empty())
         return;
-    ++captured[eye];
+    ++captured[copy][eye];
     const auto &values = it->second.scene_snapshot;
     for (size_t i = 0; i + 16 <= values.size(); i += 16) {
         const auto *p = values.data() + i;
-        swofty::log("[vr-depth-camera] eye=%d n=%llu offset=%zu values=%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,"
+        swofty::log("[vr-depth-camera] eye=%d n=%llu phase=%s offset=%zu values=%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,"
                     "%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g",
-                    eye, static_cast<unsigned long long>(submission), i * sizeof(float), p[0], p[1], p[2], p[3], p[4], p[5], p[6],
-                    p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
+                    eye, static_cast<unsigned long long>(submission), copy ? "copy" : "ready", i * sizeof(float), p[0], p[1],
+                    p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
     }
 }
 

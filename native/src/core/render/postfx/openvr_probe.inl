@@ -63,6 +63,8 @@ struct DepthMark {
     bool ambiguous = false;
 };
 std::unordered_map<ID3D12GraphicsCommandList *, DepthMark> depth_lists;
+std::unordered_map<ID3D12GraphicsCommandList *, std::array<ReadyEye, 2>> eye_copy_lists;
+unsigned eye_copy_samples[2]{};
 
 bool cockpit()
 {
@@ -435,6 +437,7 @@ void observe_reset(ID3D12GraphicsCommandList *list)
     std::lock_guard<std::mutex> lock(ready_lock);
     ready_lists.erase(list);
     depth_lists.erase(list);
+    eye_copy_lists.erase(list);
 }
 
 void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *lists, d3d12::ExecPlan &plan)
@@ -451,6 +454,24 @@ void observe_exec(ID3D12CommandQueue *queue, UINT n, ID3D12CommandList *const *l
                 mark.ambiguous = true;
             depth = mark;
             depth_lists.erase(found);
+        }
+        if (auto copy = eye_copy_lists.find(list); copy != eye_copy_lists.end()) {
+            if (queue->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+                for (const auto &ready : copy->second) {
+                    if (!ready.resource || eye_copy_samples[ready.eye] >= 5)
+                        continue;
+                    ++eye_copy_samples[ready.eye];
+                    plan.after(i, [ready, depth, list](ID3D12CommandQueue *q) {
+                        const auto serial = submits.load(std::memory_order_relaxed);
+                        swofty::log("[vr-depth-copy] n=%llu eye=%d list=%p resource=%p state=%x ambiguous=%d",
+                                    static_cast<unsigned long long>(serial), ready.eye, static_cast<void *>(list),
+                                    static_cast<void *>(depth.resource), unsigned(depth.state), depth.ambiguous);
+                        if (depth.resource && !depth.ambiguous)
+                            d3d12::depth_writer_trace_eye(q, depth.resource, ready.eye, serial, true);
+                    });
+                }
+            }
+            eye_copy_lists.erase(copy);
         }
         auto it = ready_lists.find(list);
         if (it == ready_lists.end())
@@ -490,6 +511,15 @@ void observe_copy(ID3D12GraphicsCommandList *list, const D3D12_TEXTURE_COPY_LOCA
         return;
     const auto source = src->pResource->GetDesc();
     const auto dest = dst->pResource->GetDesc();
+    if (trace_depth && source.Width == dest.Width && source.Height == dest.Height) {
+        for (int eye = 0; eye < 2; ++eye) {
+            if (dst->pResource != eye_resources[eye].load(std::memory_order_relaxed))
+                continue;
+            std::lock_guard<std::mutex> lock(ready_lock);
+            if (eye_copy_samples[eye] < 5)
+                eye_copy_lists[list][eye] = {dst->pResource, eye};
+        }
+    }
     swofty::log("[vr-copy] n=%llu list=%p src=%p dst=%p source=%llux%u/%d dest=%llux%u/%d source_watch=%x dest_watch=%x",
                 static_cast<unsigned long long>(submits.load(std::memory_order_relaxed)), static_cast<void *>(list),
                 static_cast<void *>(src->pResource), static_cast<void *>(dst->pResource),
