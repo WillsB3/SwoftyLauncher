@@ -1,4 +1,6 @@
 #pragma once
+#include "core/render/d3d12/scene_lighting_presence.hpp"
+
 #include <windows.h>
 #include <d3d12.h>
 #include <array>
@@ -31,10 +33,10 @@ using PendingPtr = std::shared_ptr<Pending>;
 bool enabled();
 void setup();
 void heap_destroy(SIZE_T begin, UINT stride, UINT count);
-void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc);
-void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc);
-void clear_descriptor(SIZE_T at);
-void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride);
+void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, Presence *presence);
+void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, Presence *presence);
+void clear_descriptor(SIZE_T at, Presence *presence);
+void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride, Presence *destination, const Presence *source);
 void root(ID3D12RootSignature *signature, const void *blob, SIZE_T size);
 void mapped(ID3D12Resource *resource, const void *bytes);
 void unmapped(ID3D12Resource *resource);

@@ -415,18 +415,22 @@ void heap_destroy(SIZE_T begin, UINT stride, UINT count)
     while (it != s.descriptors.end() && it->first - begin < SIZE_T(stride) * count)
         it = s.descriptors.erase(it);
 }
-void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc)
+void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, Presence *presence)
 {
     if (!enabled())
         return;
+    const bool candidate = desc && (desc->SizeInBytes == 5888 || desc->SizeInBytes == 256);
+    if (!candidate && !may_contain_lighting(presence))
+        return;
     auto &s = state();
     std::lock_guard guard(s.lock);
-    if (desc && (desc->SizeInBytes == 5888 || desc->SizeInBytes == 256))
+    if (candidate)
         s.descriptors[at] = Descriptor{nullptr, {}, desc->BufferLocation, desc->SizeInBytes, {}};
     else
         s.descriptors.erase(at);
+    publish_presence(presence, candidate);
 }
-void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
+void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, Presence *presence)
 {
     if (!enabled())
         return;
@@ -450,44 +454,36 @@ void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_D
                         (n == 128 && stride == 160);
         }
     }
+    if (!candidate && !may_contain_lighting(presence))
+        return;
     auto &s = state();
     std::lock_guard guard(s.lock);
     if (candidate)
         s.descriptors[at] = Descriptor{resource, *desc, 0, 0, {}};
     else
         s.descriptors.erase(at);
+    publish_presence(presence, candidate);
 }
-void clear_descriptor(SIZE_T at)
+void clear_descriptor(SIZE_T at, Presence *presence)
 {
-    if (!enabled())
+    if (!enabled() || !may_contain_lighting(presence))
         return;
     auto &s = state();
     std::lock_guard guard(s.lock);
     s.descriptors.erase(at);
+    publish_presence(presence, false);
 }
-void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride)
+void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride, Presence *destination, const Presence *source)
 {
     if (!enabled() || !count || !stride || dst == src)
         return;
+    // An empty source and destination cannot change the sparse descriptor map.
+    // Untracked heaps and overwrites of relevant descriptors take the full path.
+    if (!may_contain_lighting(source, count) && !may_contain_lighting(destination, count))
+        return;
     auto &s = state();
     std::lock_guard guard(s.lock);
-    if (count == 1) {
-        const auto it = s.descriptors.find(src);
-        if (it == s.descriptors.end())
-            s.descriptors.erase(dst);
-        else
-            s.descriptors[dst] = it->second;
-        return;
-    }
-    const SIZE_T bytes = SIZE_T(count) * stride;
-    std::vector<std::pair<SIZE_T, Descriptor>> copied;
-    for (auto it = s.descriptors.lower_bound(src); it != s.descriptors.end() && it->first - src < bytes; ++it)
-        if ((it->first - src) % stride == 0)
-            copied.emplace_back(it->first - src, it->second);
-    for (auto it = s.descriptors.lower_bound(dst); it != s.descriptors.end() && it->first - dst < bytes;)
-        it = s.descriptors.erase(it);
-    for (auto &[offset, d] : copied)
-        s.descriptors.emplace(dst + offset, std::move(d));
+    copy_tracked_descriptors(s.descriptors, dst, src, count, stride, destination);
 }
 void root(ID3D12RootSignature *signature, const void *blob, SIZE_T size)
 {

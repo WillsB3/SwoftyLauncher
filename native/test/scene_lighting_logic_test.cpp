@@ -1,4 +1,6 @@
 #include "core/render/d3d12/scene_lighting_logic.hpp"
+#include "core/render/d3d12/scene_lighting_presence.hpp"
+#include <map>
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -23,8 +25,36 @@ struct Source {
             probes = other.probes;
     }
 };
+void test_descriptor_presence()
+{
+    std::array<Presence, 6> presence{};
+    assert(!may_contain_lighting(presence.data(), presence.size()));
+    assert(may_contain_lighting(nullptr, 1));
+    std::map<uintptr_t, int> descriptors{{100, 7}, {116, 9}, {140, 11}};
+    publish_presence(&presence[0], true);
+    publish_presence(&presence[2], true);
+    publish_presence(&presence[5], true);
+    assert(may_contain_lighting(&presence[0], 3));
+    assert(!may_contain_lighting(&presence[3], 2));
+    // Overlap shifts two relevant descriptors to the right and clears the gap.
+    copy_tracked_descriptors(descriptors, 108, 100, 3, 8, &presence[1]);
+    assert(descriptors.at(108) == 7 && descriptors.at(124) == 9);
+    assert(!descriptors.contains(116) && !may_contain_lighting(&presence[2]));
+    assert(may_contain_lighting(&presence[1]) && may_contain_lighting(&presence[3]));
+    assert(descriptors.at(140) == 11 && may_contain_lighting(&presence[5]));
+    // Empty source overwrites a relevant destination; unknown source still
+    // takes the authoritative map path and can publish a matching destination.
+    copy_tracked_descriptors(descriptors, 108, 132, 1, 8, &presence[1]);
+    assert(!descriptors.contains(108) && !may_contain_lighting(&presence[1]));
+    copy_tracked_descriptors(descriptors, 108, 140, 1, 8, &presence[1]);
+    assert(descriptors.at(108) == 11 && may_contain_lighting(&presence[1]));
+    copy_tracked_descriptors(descriptors, 200, 108, 1, 8, nullptr);
+    assert(descriptors.at(200) == 11);
+}
+
 int main()
 {
+    test_descriptor_presence();
     // Captured root signatures 17498 and 21331, reconstituted from PIX C++.
     // Primary material CBV4 is parameter 2 offset 0; CBV9 is offset 5;
     // t39 is parameter 2 offset 29, t48 offset 38, t26 offset 16, t81 offset 71.
