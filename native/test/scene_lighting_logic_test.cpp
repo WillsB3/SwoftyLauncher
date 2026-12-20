@@ -1,6 +1,7 @@
 #include "core/render/d3d12/scene_lighting_logic.hpp"
 #include "core/render/d3d12/scene_lighting_descriptor_slots.hpp"
 #include <map>
+#include <random>
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -28,6 +29,7 @@ struct Source {
 struct TestDescriptor {
     DescriptorValue value;
     int payload;
+    bool operator==(const TestDescriptor &) const = default;
     DescriptorValue slot_value() const { return value; }
     static TestDescriptor from_value(DescriptorValue value) { return {value, 0}; }
 };
@@ -67,9 +69,47 @@ void test_descriptor_presence()
     assert(descriptors.at(300).value == camera && descriptors.at(308).payload == 11);
 }
 
+void test_descriptor_slot_sequences()
+{
+    constexpr unsigned size = 16;
+    constexpr uintptr_t stride = 8;
+    std::array<DescriptorSlot, size> known{};
+    std::array<std::optional<TestDescriptor>, size * 2> expected{};
+    std::map<uintptr_t, TestDescriptor> descriptors;
+    std::mt19937 random(20261220);
+    const auto address = [](unsigned index) { return 1000 + uintptr_t(index) * stride; };
+    const auto slot = [&](unsigned index) -> DescriptorSlot * { return index < size ? &known[index] : nullptr; };
+    for (unsigned step = 0; step < 2000; ++step) {
+        const unsigned dst = random() % expected.size();
+        if (random() % 2 == 0) {
+            const unsigned kind = random() % 4;
+            std::optional<TestDescriptor> descriptor;
+            if (kind == 1 || kind == 2)
+                descriptor = TestDescriptor{cbv_value((uint64_t(step) + 1) * 256, kind == 1 ? 5888 : 256), 0};
+            else if (kind == 3)
+                descriptor = TestDescriptor{sparse_slot, int(step)};
+            expected[dst] = descriptor;
+            if (!replace_direct(slot(dst), descriptor ? descriptor->slot_value() : empty_slot))
+                store_tracked_descriptor(descriptors, address(dst), slot(dst), descriptor);
+        } else {
+            const unsigned src = random() % expected.size();
+            const unsigned length = 1 + random() % std::min(size - dst % size, size - src % size);
+            const std::vector<std::optional<TestDescriptor>> snapshot(expected.begin() + src, expected.begin() + src + length);
+            std::copy(snapshot.begin(), snapshot.end(), expected.begin() + dst);
+            if (!copy_direct(slot(dst), slot(src), length, dst > src))
+                copy_tracked_descriptors(descriptors, address(dst), address(src), length, stride, slot(dst), slot(src));
+        }
+        for (unsigned i = 0; i < expected.size(); ++i) {
+            assert(descriptor_at(descriptors, address(i), slot(i)) == expected[i]);
+            assert(descriptors.contains(address(i)) == (expected[i] && (!slot(i) || expected[i]->value == sparse_slot)));
+        }
+    }
+}
+
 int main()
 {
     test_descriptor_presence();
+    test_descriptor_slot_sequences();
     // Captured root signatures 17498 and 21331, reconstituted from PIX C++.
     // Primary material CBV4 is parameter 2 offset 0; CBV9 is offset 5;
     // t39 is parameter 2 offset 29, t48 offset 38, t26 offset 16, t81 offset 71.
