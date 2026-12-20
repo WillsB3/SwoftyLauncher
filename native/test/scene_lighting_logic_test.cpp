@@ -12,7 +12,15 @@ struct Source {
     uintptr_t exposure_identity() const { return exposure; }
     bool same_scene(const Source &other) const
     {
-        return camera.same_view(other.camera) && exposure == other.exposure && volume == other.volume && probes == other.probes;
+        return camera.same_view(other.camera) && exposure == other.exposure &&
+               (!volume || !other.volume || volume == other.volume) && (!probes || !other.probes || probes == other.probes);
+    }
+    void merge(Source other)
+    {
+        if (!volume)
+            volume = other.volume;
+        if (!probes)
+            probes = other.probes;
     }
 };
 int main()
@@ -81,6 +89,16 @@ int main()
     auto changed = main;
     changed.volume = 1;
     timeline.forward(changed);
+    timeline.tonemap(camera, 5621);
+    assert(!timeline.take());
+    // PIX primary draws 2500 and 2503 bind complementary diffuse inputs.
+    timeline.forward(Source{camera, 5621, 0, 9803});
+    timeline.forward(Source{camera, 5621, 5805, 0});
+    timeline.tonemap(camera, 5621);
+    const auto merged = timeline.take();
+    assert(merged && merged->volume == 5805 && merged->probes == 9803);
+    timeline.forward(Source{camera, 5621, 0, 9803});
+    timeline.forward(Source{other, 5621, 5805, 0});
     timeline.tonemap(camera, 5621);
     assert(!timeline.take());
     std::cout << "Captured root tables and scene ownership cases passed\n";

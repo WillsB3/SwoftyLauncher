@@ -53,9 +53,12 @@ public:
     {
         if (tone_seen_)
             reset();
-        if (source_ && !source_->same_scene(value))
+        if (!source_)
+            source_ = std::move(value);
+        else if (source_->same_scene(value))
+            source_->merge(std::move(value));
+        else
             mixed_ = true;
-        source_ = std::move(value);
     }
     void unknown_forward()
     {

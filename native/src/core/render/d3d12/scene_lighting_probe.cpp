@@ -85,10 +85,26 @@ struct Source {
             return false;
         if (!std::equal(std::begin(data.grid_bounds), std::end(data.grid_bounds), std::begin(other.data.grid_bounds)))
             return false;
+        if (!std::equal(std::begin(data.light_counts), std::end(data.light_counts), std::begin(other.data.light_counts)) ||
+            !std::equal(std::begin(data.probe_counts), std::end(data.probe_counts), std::begin(other.data.probe_counts)))
+            return false;
+        if (resources[7].resource && other.resources[7].resource &&
+            !std::equal(std::begin(data.sky_cascade), std::end(data.sky_cascade), std::begin(other.data.sky_cascade)))
+            return false;
         for (unsigned i = 0; i < resource_count; ++i)
-            if (resources[i].resource != other.resources[i].resource)
+            if (resources[i].resource && other.resources[i].resource && resources[i].resource != other.resources[i].resource)
                 return false;
         return true;
+    }
+    // Materials bind complementary subsets of a single scene's lights.
+    // Merge only bindings proven to belong to the same scene and picture.
+    void merge(Source other)
+    {
+        if (!resources[7].resource && other.resources[7].resource)
+            std::copy(std::begin(other.data.sky_cascade), std::end(other.data.sky_cascade), data.sky_cascade);
+        for (unsigned i = 0; i < resource_count; ++i)
+            if (!resources[i].resource && other.resources[i].resource)
+                resources[i] = std::move(other.resources[i]);
     }
 };
 enum class EventKind { forward, tone, barrier, read };
@@ -348,9 +364,11 @@ std::optional<Source> source_of(State &s, const Handles &h)
         if (valid_view(s, d, i)) {
             value.resources[i] = *d;
             value.resources[i].owned = hold(d->resource);
-        } else if (i < 2 || i == 5 || i == 6)
-            return {};
+        }
     }
+    if (!value.resources[1].resource ||
+        (!value.resources[0].resource && !(value.resources[5].resource && value.resources[6].resource)))
+        return {};
     return value;
 }
 bool shader_readable(State &s, const Descriptor &descriptor)
@@ -564,7 +582,7 @@ void draw(ID3D12GraphicsCommandList *list, const ListState *bindings)
     identity[0] = camera->address;
     identity[3] = reinterpret_cast<uintptr_t>(descriptor(s, h.views[1])->resource);
     if (l.target == Kind::primary) {
-        if (!layout.grid || !layout.views[0])
+        if (!layout.grid)
             return;
         h.grid = table_handle(l, *bindings, *layout.grid);
         const auto *grid = descriptor(s, h.grid);
@@ -577,9 +595,9 @@ void draw(ID3D12GraphicsCommandList *list, const ListState *bindings)
             const auto *d = descriptor(s, h.views[i]);
             if (valid_view(s, d, i))
                 identity[i + 2] = reinterpret_cast<uintptr_t>(d->resource);
-            else if (i < 2 || i == 5 || i == 6)
-                return;
         }
+        if (!identity[2] && !(identity[7] && identity[8]))
+            return;
     }
     if (l.last == identity)
         return;
