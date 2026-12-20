@@ -1,5 +1,4 @@
 #pragma once
-#include "core/render/d3d12/scene_lighting_descriptor_slots.hpp"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -31,16 +30,8 @@ inline constexpr unsigned resource_count =
 struct Pending;
 using PendingPtr = std::shared_ptr<Pending>;
 
-// Reads the optional per-heap cache maintained by the descriptor hooks.
-std::optional<DescriptorValue> cached_value(SIZE_T at);
 bool enabled();
 void setup();
-void heap_destroy(SIZE_T begin, UINT stride, UINT count);
-void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, DescriptorSlot *slot);
-void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, DescriptorSlot *slot);
-void clear_descriptor(SIZE_T at, DescriptorSlot *slot);
-// Only invoked after the direct heap-slot copy has declined the range.
-void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride, DescriptorSlot *destination, const DescriptorSlot *source);
 void root(ID3D12RootSignature *signature, const void *blob, SIZE_T size);
 void mapped(ID3D12Resource *resource, const void *bytes);
 void unmapped(ID3D12Resource *resource);

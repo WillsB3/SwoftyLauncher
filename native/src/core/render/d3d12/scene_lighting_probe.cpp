@@ -1,6 +1,7 @@
 #include "core/render/d3d12/scene_lighting_probe.hpp"
 #include "core/render/d3d12/scene_lighting_logic.hpp"
 #include "core/render/d3d12/scene_lighting_address_filter.hpp"
+#include "core/render/d3d12/scene_lighting_context.hpp"
 #include "core/render/d3d12_hooks.hpp"
 
 #include <swofty/mixin.hpp>
@@ -59,8 +60,6 @@ struct Descriptor {
     D3D12_GPU_VIRTUAL_ADDRESS address = 0;
     UINT bytes = 0;
     Resource owned;
-    DescriptorValue slot_value() const { return resource ? sparse_slot : cbv_value(address, bytes); }
-    static Descriptor from_value(DescriptorValue value) { return {nullptr, {}, cbv_address(value), cbv_size(value), {}}; }
 };
 struct Mapping {
     D3D12_GPU_VIRTUAL_ADDRESS base;
@@ -71,9 +70,9 @@ struct Root {
     std::optional<Slot> scene, grid;
     std::array<std::optional<Slot>, resource_count> views;
 };
-struct Handles {
-    SIZE_T camera = 0, grid = 0;
-    std::array<SIZE_T, resource_count> views{};
+struct Bindings {
+    Descriptor camera, grid;
+    std::array<Descriptor, resource_count> views{};
 };
 struct Source {
     Camera camera;
@@ -113,7 +112,7 @@ struct Source {
 enum class EventKind { forward, tone, barrier, read };
 struct Event {
     EventKind kind;
-    Handles bindings{};
+    std::unique_ptr<Bindings> bindings;
     Resource resource;
     D3D12_RESOURCE_STATES state{};
     bool known = false;
@@ -123,10 +122,6 @@ struct List {
     Kind target = Kind::none;
     std::vector<Event> events;
     std::array<uintptr_t, resource_count + 2> last{};
-    ID3D12DescriptorHeap *heap = nullptr;
-    UINT64 gpu_base = 0;
-    SIZE_T cpu_base = 0;
-    UINT count = 0, stride = 0;
 };
 struct Queue {
     Timeline<Source> timeline;
@@ -137,22 +132,23 @@ struct Queue {
 struct Named {
     Kind kind;
     Resource resource;
+    D3D12_RESOURCE_DESC description{};
 };
 struct State {
     AddressMembershipFilter lighting_resources;
     AddressMembershipFilter target_views;
     AddressMembershipFilter target_lists;
     std::mutex lock;
-    std::map<SIZE_T, Descriptor> descriptors;
     std::unordered_map<ID3D12Resource *, Mapping> mappings;
     std::unordered_map<ID3D12RootSignature *, Root> roots;
     std::map<std::wstring, Named> names;
-    std::unordered_map<ID3D12Resource *, Kind> named;
+    std::unordered_map<ID3D12Resource *, Named> named;
     std::unordered_map<SIZE_T, ID3D12Resource *> rtvs;
     std::unordered_map<ID3D12CommandList *, List> lists;
     std::unordered_map<ID3D12CommandQueue *, Queue> queues;
     std::unordered_map<ID3D12Resource *, D3D12_RESOURCE_STATES> states;
     unsigned reports = 0;
+    unsigned context_failures = 0;
     bool trace = false;
 };
 State &state()
@@ -173,24 +169,7 @@ bool is_scene_target(Kind kind)
 Kind kind_of(State &s, ID3D12Resource *r)
 {
     auto it = s.named.find(r);
-    return it == s.named.end() ? Kind::none : it->second;
-}
-const Descriptor *descriptor(State &s, SIZE_T handle)
-{
-    auto it = s.descriptors.find(handle);
-    return it == s.descriptors.end() ? nullptr : &it->second;
-}
-std::optional<Descriptor> cbv_descriptor(State &s, SIZE_T handle)
-{
-    if (const auto value = cached_value(handle); value && *value != sparse_slot) {
-        if (is_cbv_value(*value))
-            return Descriptor::from_value(*value);
-        return {};
-    }
-    const auto *entry = descriptor(s, handle);
-    if (entry && entry->bytes)
-        return *entry;
-    return {};
+    return it == s.named.end() ? Kind::none : it->second.kind;
 }
 void on_name(ID3D12Object *object, LPCWSTR name)
 {
@@ -225,7 +204,7 @@ void on_name(ID3D12Object *object, LPCWSTR name)
                 if (target == resource)
                     s.target_views.insert(handle);
         }
-        s.named[resource] = kind;
+        s.named[resource] = {kind, reference, resource->GetDesc()};
         s.names.emplace(name, Named{kind, std::move(reference)});
     }
 }
@@ -328,37 +307,9 @@ void on_barriers(ID3D12GraphicsCommandList *list, UINT count, const D3D12_RESOUR
         s.lists[list].events.push_back(std::move(event));
     }
 }
-SIZE_T table_handle(List &cache, const ListState &list, Slot slot)
+bool bound(const ListState &list, const std::optional<Slot> &slot)
 {
-    if (slot.table >= list.tables || !(list.live_graphics_tables & (uint64_t{1} << slot.table)))
-        return 0;
-    const auto table = list.table[slot.table];
-    for (UINT i = 0; i < list.heaps; ++i) {
-        auto *heap = list.heap[i];
-        if (cache.heap != heap) {
-            const auto desc = heap->GetDesc();
-            if (desc.Type != D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV)
-                continue;
-            ID3D12Device *device = nullptr;
-            if (FAILED(heap->GetDevice(IID_PPV_ARGS(&device))))
-                return 0;
-            cache.stride = device->GetDescriptorHandleIncrementSize(desc.Type);
-            device->Release();
-            cache.heap = heap;
-            cache.count = desc.NumDescriptors;
-            cache.gpu_base = heap->GetGPUDescriptorHandleForHeapStart().ptr;
-            cache.cpu_base = heap->GetCPUDescriptorHandleForHeapStart().ptr;
-        }
-        const auto stride = cache.stride;
-        const auto begin = cache.gpu_base;
-        if (!stride || table < begin || (table - begin) % stride)
-            continue;
-        const UINT64 offset = (table - begin) / stride + slot.offset;
-        if (offset >= cache.count)
-            continue;
-        return cache.cpu_base + SIZE_T(offset) * stride;
-    }
-    return 0;
+    return slot && slot->table < list.tables && (list.live_graphics_tables & (uint64_t{1} << slot->table));
 }
 bool read_bytes(State &s, D3D12_GPU_VIRTUAL_ADDRESS address, void *out, SIZE_T size)
 {
@@ -380,21 +331,39 @@ bool read_camera(State &s, const Descriptor &descriptor, Camera &camera)
     return read_bytes(s, descriptor.address + 512, camera.inverse_view.data(), sizeof camera.inverse_view) &&
            read_bytes(s, descriptor.address + 880, camera.position.data(), sizeof camera.position) && camera.valid();
 }
+bool valid_description(const D3D12_RESOURCE_DESC &resource, const D3D12_SHADER_RESOURCE_VIEW_DESC &view)
+{
+    if (view.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE3D && view.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+        return resource.Width == 224 && resource.Height == 32 && resource.DepthOrArraySize == 32 &&
+               view.Texture3D.MostDetailedMip == 0;
+    if (view.ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2DARRAY && view.Format == DXGI_FORMAT_R32_FLOAT)
+        return view.Texture2DArray.FirstArraySlice == 0 && view.Texture2DArray.ArraySize >= 4 &&
+               view.Texture2DArray.MostDetailedMip == 0;
+    if (view.ViewDimension == D3D12_SRV_DIMENSION_TEXTURECUBEARRAY && view.Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+        return resource.Width == 16 && resource.Height == 16 && view.TextureCubeArray.MostDetailedMip == 0;
+    if (view.ViewDimension == D3D12_SRV_DIMENSION_BUFFER && view.Format == DXGI_FORMAT_UNKNOWN &&
+        view.Buffer.FirstElement == 0) {
+        const auto n = view.Buffer.NumElements, stride = view.Buffer.StructureByteStride;
+        return (n == 16 && stride == 4) || (n == 4 && stride == 80) ||
+               (n == 256 && (stride == 48 || stride == 128)) || (n == 128 && stride == 160);
+    }
+    return false;
+}
 bool valid_view(State &s, const Descriptor *d, unsigned index)
 {
     return d && d->resource && kind_of(s, d->resource) == expected[index];
 }
-std::optional<Source> source_of(State &s, const Handles &h)
+std::optional<Source> source_of(State &s, const Bindings &h)
 {
     Source value;
-    const auto camera_descriptor = cbv_descriptor(s, h.camera);
-    if (!camera_descriptor || !read_camera(s, *camera_descriptor, value.camera))
+    const auto &camera_descriptor = h.camera;
+    if (!read_camera(s, camera_descriptor, value.camera))
         return {};
-    const auto grid = cbv_descriptor(s, h.grid);
-    if (!grid || grid->bytes != 256 || !read_bytes(s, grid->address, value.data.world_to_grid, 80))
+    const auto &grid = h.grid;
+    if (grid.bytes != 256 || !read_bytes(s, grid.address, value.data.world_to_grid, 80))
         return {};
     uint32_t ibl_info[8]{};
-    if (read_bytes(s, grid->address + 96, ibl_info, sizeof ibl_info))
+    if (read_bytes(s, grid.address + 96, ibl_info, sizeof ibl_info))
         value.data.probe_counts[1] = ibl_info[6];
     for (float f : value.data.world_to_grid)
         if (!std::isfinite(f))
@@ -405,7 +374,7 @@ std::optional<Source> source_of(State &s, const Handles &h)
     std::copy(value.camera.inverse_view.begin(), value.camera.inverse_view.end(), value.data.inverse_view);
     std::copy(value.camera.position.begin(), value.camera.position.end(), value.data.camera_position);
     uint32_t light_counts[8]{};
-    if (read_bytes(s, camera_descriptor->address + 4816, light_counts, sizeof light_counts)) {
+    if (read_bytes(s, camera_descriptor.address + 4816, light_counts, sizeof light_counts)) {
         value.data.light_counts[0] = light_counts[0];
         value.data.light_counts[1] = light_counts[2];
         value.data.light_counts[2] = light_counts[4];
@@ -416,15 +385,13 @@ std::optional<Source> source_of(State &s, const Handles &h)
         value.data.probe_counts[0] = UINT32_MAX;
     }
     const bool shadow_context =
-        read_bytes(s, camera_descriptor->address + 2560, value.data.sky_cascade, sizeof value.data.sky_cascade);
+        read_bytes(s, camera_descriptor.address + 2560, value.data.sky_cascade, sizeof value.data.sky_cascade);
     for (unsigned i = 0; i < resource_count; ++i) {
-        const auto *d = descriptor(s, h.views[i]);
+        const auto *d = &h.views[i];
         if (i == 7 && !shadow_context)
             continue;
-        if (valid_view(s, d, i)) {
+        if (valid_view(s, d, i))
             value.resources[i] = *d;
-            value.resources[i].owned = hold(d->resource);
-        }
     }
     if (!value.resources[1].resource ||
         (!value.resources[0].resource && !(value.resources[5].resource && value.resources[6].resource)))
@@ -457,6 +424,10 @@ struct Pending {
 bool enabled() { return active.load(std::memory_order_relaxed); }
 void setup()
 {
+    if (!engine_context::available()) {
+        swofty::log("[scene-lighting] native engine context unavailable on this executable");
+        return;
+    }
     wchar_t trace[2]{};
     state().trace = GetEnvironmentVariableW(L"SWOFTY_SCENE_LIGHTING_TRACE", trace, 2) == 1 && trace[0] == L'1';
     active.store(true, std::memory_order_release);
@@ -464,79 +435,7 @@ void setup()
     on_create_rtv(on_rtv);
     on_render_targets(on_targets);
     on_barrier_observe(on_barriers);
-}
-void heap_destroy(SIZE_T begin, UINT stride, UINT count)
-{
-    if (!enabled() || !stride)
-        return;
-    auto &s = state();
-    std::lock_guard guard(s.lock);
-    auto it = s.descriptors.lower_bound(begin);
-    while (it != s.descriptors.end() && it->first - begin < SIZE_T(stride) * count)
-        it = s.descriptors.erase(it);
-}
-void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, DescriptorSlot *slot)
-{
-    if (!enabled())
-        return;
-    const auto value = desc ? cbv_value(desc->BufferLocation, desc->SizeInBytes) : empty_slot;
-    if (replace_direct(slot, value))
-        return;
-    auto &s = state();
-    std::lock_guard guard(s.lock);
-    std::optional<Descriptor> entry;
-    if (value != empty_slot)
-        entry = Descriptor{nullptr, {}, desc->BufferLocation, desc->SizeInBytes, {}};
-    store_tracked_descriptor(s.descriptors, at, slot, entry);
-}
-void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, DescriptorSlot *slot)
-{
-    if (!enabled())
-        return;
-    bool candidate = false;
-    if (resource && desc) {
-        if (desc->ViewDimension == D3D12_SRV_DIMENSION_TEXTURE3D && desc->Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-            auto r = resource->GetDesc();
-            candidate = r.Width == 224 && r.Height == 32 && r.DepthOrArraySize == 32 && desc->Texture3D.MostDetailedMip == 0;
-        } else if (desc->ViewDimension == D3D12_SRV_DIMENSION_TEXTURE2DARRAY && desc->Format == DXGI_FORMAT_R32_FLOAT) {
-            candidate = desc->Texture2DArray.FirstArraySlice == 0 && desc->Texture2DArray.ArraySize >= 4 &&
-                        desc->Texture2DArray.MostDetailedMip == 0;
-        } else if (desc->ViewDimension == D3D12_SRV_DIMENSION_TEXTURECUBEARRAY &&
-                   desc->Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-            const auto r = resource->GetDesc();
-            candidate = r.Width == 16 && r.Height == 16 && desc->TextureCubeArray.MostDetailedMip == 0;
-        } else if (desc->ViewDimension == D3D12_SRV_DIMENSION_BUFFER && desc->Format == DXGI_FORMAT_UNKNOWN &&
-                   desc->Buffer.FirstElement == 0) {
-            const auto n = desc->Buffer.NumElements;
-            const auto stride = desc->Buffer.StructureByteStride;
-            candidate = (n == 16 && stride == 4) || (n == 4 && stride == 80) || (n == 256 && (stride == 48 || stride == 128)) ||
-                        (n == 128 && stride == 160);
-        }
-    }
-    if (!candidate && replace_direct(slot, empty_slot))
-        return;
-    auto &s = state();
-    std::lock_guard guard(s.lock);
-    std::optional<Descriptor> entry;
-    if (candidate)
-        entry = Descriptor{resource, *desc, 0, 0, {}};
-    store_tracked_descriptor(s.descriptors, at, slot, entry);
-}
-void clear_descriptor(SIZE_T at, DescriptorSlot *slot)
-{
-    if (!enabled() || replace_direct(slot, empty_slot))
-        return;
-    auto &s = state();
-    std::lock_guard guard(s.lock);
-    store_tracked_descriptor(s.descriptors, at, slot, std::optional<Descriptor>{});
-}
-void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride, DescriptorSlot *destination, const DescriptorSlot *source)
-{
-    if (!enabled() || !count || !stride || dst == src)
-        return;
-    auto &s = state();
-    std::lock_guard guard(s.lock);
-    copy_tracked_descriptors(s.descriptors, dst, src, count, stride, destination, source);
+    swofty::log("[scene-lighting] native engine context enabled");
 }
 void root(ID3D12RootSignature *signature, const void *blob, SIZE_T size)
 {
@@ -624,37 +523,54 @@ void draw(ID3D12GraphicsCommandList *list, const ListState *bindings)
     if (root == s.roots.end())
         return;
     const auto &layout = root->second;
-    Handles h;
-    h.camera = table_handle(l, *bindings, *layout.scene);
-    h.views[1] = table_handle(l, *bindings, *layout.views[1]);
-    const auto camera = cbv_descriptor(s, h.camera);
-    if (!camera || camera->bytes != 5888 || !valid_view(s, descriptor(s, h.views[1]), 1))
+    if (!bound(*bindings, layout.scene) || !bound(*bindings, layout.views[1]))
+        return;
+    const bool forward = l.target == Kind::primary;
+    if (forward && !bound(*bindings, layout.grid))
+        return;
+    const auto kind = forward ? EventKind::forward : EventKind::tone;
+    engine_context::Context context;
+    if (!engine_context::current(list, context)) {
+        if (s.trace && s.context_failures++ < 16)
+            swofty::log("[scene-lighting] mismatched native command context");
+        l.last = {};
+        l.events.push_back(Event{kind, {}, {}, {}, false, {}});
+        return;
+    }
+    Bindings captured;
+    if (!engine_context::constant(context, 4, captured.camera.address, captured.camera.bytes) ||
+        captured.camera.bytes != 5888)
+        return;
+    if (forward && (!engine_context::constant(context, 9, captured.grid.address, captured.grid.bytes) ||
+                    captured.grid.bytes != 256))
         return;
     std::array<uintptr_t, resource_count + 2> identity{};
-    identity[0] = camera->address;
-    identity[3] = reinterpret_cast<uintptr_t>(descriptor(s, h.views[1])->resource);
-    if (l.target == Kind::primary) {
-        if (!layout.grid)
-            return;
-        h.grid = table_handle(l, *bindings, *layout.grid);
-        const auto grid = cbv_descriptor(s, h.grid);
-        if (!grid || grid->bytes != 256)
-            return;
-        identity[1] = grid->address;
-        for (unsigned i = 0; i < resource_count; ++i) {
-            if (layout.views[i])
-                h.views[i] = table_handle(l, *bindings, *layout.views[i]);
-            const auto *d = descriptor(s, h.views[i]);
-            if (valid_view(s, d, i))
-                identity[i + 2] = reinterpret_cast<uintptr_t>(d->resource);
-        }
-        if (!identity[2] && !(identity[7] && identity[8]))
-            return;
+    identity[0] = captured.camera.address;
+    identity[1] = captured.grid.address;
+    for (unsigned i = 0; i < resource_count; ++i) {
+        if ((!forward && i != 1) || !bound(*bindings, layout.views[i]))
+            continue;
+        uintptr_t resource = 0;
+        auto &view = captured.views[i];
+        if (!engine_context::resource(context, registers[i], resource, view.srv))
+            continue;
+        auto *candidate = reinterpret_cast<ID3D12Resource *>(resource);
+        auto named = s.named.find(candidate);
+        if (named == s.named.end() || named->second.kind != expected[i] ||
+            !valid_description(named->second.description, view.srv))
+            continue;
+        view.resource = candidate;
+        identity[i + 2] = resource;
     }
+    if (!identity[3] || (forward && !identity[2] && !(identity[7] && identity[8])))
+        return;
     if (l.last == identity)
         return;
+    for (auto &view : captured.views)
+        if (view.resource)
+            view.owned = s.named.at(view.resource).resource;
     l.last = identity;
-    l.events.push_back(Event{l.target == Kind::primary ? EventKind::forward : EventKind::tone, h, {}, {}, false, {}});
+    l.events.push_back(Event{kind, std::make_unique<Bindings>(std::move(captured)), {}, {}, false, {}});
 }
 void reset(ID3D12GraphicsCommandList *list)
 {
@@ -711,7 +627,7 @@ void submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandList *const *lis
                 switch (event.kind) {
                 case EventKind::forward: {
                     owner.sample.reset();
-                    auto source = source_of(s, event.bindings);
+                    auto source = event.bindings ? source_of(s, *event.bindings) : std::nullopt;
                     if (source)
                         timeline.forward(std::move(*source));
                     else
@@ -721,10 +637,9 @@ void submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandList *const *lis
                 case EventKind::tone: {
                     owner.sample.reset();
                     Camera camera;
-                    const auto camera_descriptor = cbv_descriptor(s, event.bindings.camera);
-                    auto *d = descriptor(s, event.bindings.views[1]);
-                    if (camera_descriptor && read_camera(s, *camera_descriptor, camera) && valid_view(s, d, 1))
-                        timeline.tonemap(camera, reinterpret_cast<uintptr_t>(d->resource));
+                    const auto *captured = event.bindings.get();
+                    if (captured && read_camera(s, captured->camera, camera) && valid_view(s, &captured->views[1], 1))
+                        timeline.tonemap(camera, reinterpret_cast<uintptr_t>(captured->views[1].resource));
                     else
                         timeline.reset();
                     break;

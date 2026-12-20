@@ -171,15 +171,13 @@ using CbvSlot = std::atomic<D3D12_GPU_VIRTUAL_ADDRESS>;
 
 struct CbvHeap {
     CbvHeap(SIZE_T begin, UINT stride, UINT count)
-        : begin(begin), stride(stride), count(count), slots(std::make_unique<CbvSlot[]>(count)),
-          lighting(scene_lighting::enabled() ? std::make_unique<scene_lighting::DescriptorSlot[]>(count) : nullptr)
+        : begin(begin), stride(stride), count(count), slots(std::make_unique<CbvSlot[]>(count))
     {
     }
 
     const SIZE_T begin;
     const UINT stride, count;
     const std::unique_ptr<CbvSlot[]> slots;
-    const std::unique_ptr<scene_lighting::DescriptorSlot[]> lighting;
     std::atomic<bool> alive = true;
 
     CbvSlot *lookup(SIZE_T at, UINT length) const
@@ -229,7 +227,6 @@ public:
         const ULONG references = --references_;
         if (!references) {
             heap_->alive.store(false, std::memory_order_release);
-            scene_lighting::heap_destroy(heap_->begin, heap_->stride, heap_->count);
             auto &directory = cbv_directory();
             {
                 std::unique_lock lock(directory.mutex);
@@ -268,12 +265,6 @@ public:
         return slot;
     }
 
-    scene_lighting::DescriptorSlot *lighting_slot(const CbvSlot *slot) const
-    {
-        // A non-null slot came from this cache's current heap.
-        return slot && heap_->lighting ? heap_->lighting.get() + (slot - heap_->slots.get()) : nullptr;
-    }
-
 private:
     std::shared_ptr<CbvHeap> heap_;
 };
@@ -291,7 +282,6 @@ HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPT
     const SIZE_T begin = heap->GetCPUDescriptorHandleForHeapStart().ptr;
     const UINT stride = device->GetDescriptorHandleIncrementSize(desc->Type);
     if (begin && stride && desc->NumDescriptors) {
-        scene_lighting::heap_destroy(begin, stride, desc->NumDescriptors);
         auto metadata = std::make_shared<CbvHeap>(begin, stride, desc->NumDescriptors);
         auto *lifetime = new CbvHeapLifetime(metadata);
         constexpr GUID key = {0x8310856e, 0x42fe, 0x4d21, {0x92, 0xf9, 0xb5, 0x28, 0x2b, 0xc2, 0x61, 0x83}};
@@ -306,13 +296,11 @@ HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPT
     return result;
 }
 
-scene_lighting::DescriptorSlot *set_cbv(SIZE_T at, D3D12_GPU_VIRTUAL_ADDRESS address, bool lighting)
+void set_cbv(SIZE_T at, D3D12_GPU_VIRTUAL_ADDRESS address)
 {
     thread_local CbvSlotCache cache;
-    auto *slot = cache.lookup(at);
-    if (slot)
+    if (auto *slot = cache.lookup(at))
         slot->store(address, std::memory_order_relaxed);
-    return lighting ? cache.lighting_slot(slot) : nullptr;
 }
 
 void STDMETHODCALLTYPE create_cbv(ID3D12Device *device, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc,
@@ -320,57 +308,40 @@ void STDMETHODCALLTYPE create_cbv(ID3D12Device *device, const D3D12_CONSTANT_BUF
 {
     DEPTH_PROFILE("CBV descriptors");
     call_original<void>(hooks.cbv, device, desc, at);
-    const bool lighting = scene_lighting::enabled();
-    auto *lighting_slot = enabled ? set_cbv(at.ptr, desc && desc->SizeInBytes == scene_size ? desc->BufferLocation : 0, lighting) : nullptr;
-    if (lighting)
-        scene_lighting::cbv(at.ptr, desc, lighting_slot);
+    if (enabled)
+        set_cbv(at.ptr, desc && desc->SizeInBytes == scene_size ? desc->BufferLocation : 0);
 }
 
 void STDMETHODCALLTYPE create_srv(ID3D12Device *device, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc,
                                   D3D12_CPU_DESCRIPTOR_HANDLE at)
 {
     call_original<void>(hooks.srv, device, resource, desc, at);
-    const bool lighting = scene_lighting::enabled();
-    auto *lighting_slot = enabled ? set_cbv(at.ptr, 0, lighting) : nullptr;
-    if (lighting)
-        scene_lighting::srv(at.ptr, resource, desc, lighting_slot);
+    if (enabled)
+        set_cbv(at.ptr, 0);
 }
 
 void STDMETHODCALLTYPE create_uav(ID3D12Device *device, ID3D12Resource *resource, ID3D12Resource *counter,
                                   const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE at)
 {
     call_original<void>(hooks.uav, device, resource, counter, desc, at);
-    const bool lighting = scene_lighting::enabled();
-    auto *lighting_slot = enabled ? set_cbv(at.ptr, 0, lighting) : nullptr;
-    if (lighting)
-        scene_lighting::clear_descriptor(at.ptr, lighting_slot);
+    if (enabled)
+        set_cbv(at.ptr, 0);
 }
 
-void copy_cbvs(SIZE_T dst, SIZE_T src, UINT count, UINT stride, ID3D12Device *device = nullptr)
+void copy_cbvs(SIZE_T dst, SIZE_T src, UINT count)
 {
     if (!count || dst == src)
         return;
     thread_local CbvSlotCache sources, destinations;
     auto *destination = destinations.lookup(dst, count);
-    const bool lighting = scene_lighting::enabled();
-    if (!destination && !lighting)
+    if (!destination)
         return;
     auto *source = sources.lookup(src, count);
-    if (destination) {
-        // Preserve the source if two contiguous ranges overlap.
-        const bool backwards = source && dst > src;
-        for (UINT i = 0; i < count; ++i) {
-            const UINT index = backwards ? count - 1 - i : i;
-            destination[index].store(source ? source[index].load(std::memory_order_relaxed) : 0, std::memory_order_relaxed);
-        }
-    }
-    if (lighting) {
-        auto *lighting_dst = destinations.lighting_slot(destination);
-        auto *lighting_src = sources.lighting_slot(source);
-        if (!scene_lighting::copy_direct(lighting_dst, lighting_src, count, dst > src)) {
-            const UINT actual_stride = stride ? stride : device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-            scene_lighting::copy(dst, src, count, actual_stride, lighting_dst, lighting_src);
-        }
+    // Preserve the source if two contiguous ranges overlap.
+    const bool backwards = source && dst > src;
+    for (UINT i = 0; i < count; ++i) {
+        const UINT index = backwards ? count - 1 - i : i;
+        destination[index].store(source ? source[index].load(std::memory_order_relaxed) : 0, std::memory_order_relaxed);
     }
 }
 
@@ -433,7 +404,7 @@ void STDMETHODCALLTYPE copy_simple(ID3D12Device *device, UINT count, D3D12_CPU_D
     if (!enabled || !tracked_heap(type))
         return;
     if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
-        copy_cbvs(dst.ptr, src.ptr, count, 0, device);
+        copy_cbvs(dst.ptr, src.ptr, count);
     } else {
         std::lock_guard lock(mutex);
         copy_dsvs(dst.ptr, src.ptr, count, device->GetDescriptorHandleIncrementSize(type));
@@ -460,9 +431,8 @@ void STDMETHODCALLTYPE copy_descriptors(ID3D12Device *device, UINT nd, const D3D
         const UINT count = (std::min)(dsize - di, ssize - si);
         const SIZE_T to = dst[d].ptr + SIZE_T(di) * stride;
         const SIZE_T from = src[s].ptr + SIZE_T(si) * stride;
-        if (cbv) {
-            copy_cbvs(to, from, count, stride);
-        }
+        if (cbv)
+            copy_cbvs(to, from, count);
         else
             copy_dsvs(to, from, count, stride);
         di += count;
@@ -997,14 +967,6 @@ static bool install_depth_writer_probe(DepthResourceFilter filter)
     watched = filter;
     enabled.store(ok, std::memory_order_release);
     return ok;
-}
-
-std::optional<scene_lighting::DescriptorValue> scene_lighting::cached_value(SIZE_T at)
-{
-    thread_local CbvSlotCache cache;
-    if (auto *slot = cache.lighting_slot(cache.lookup(at)))
-        return slot->load(std::memory_order_acquire);
-    return {};
 }
 
 bool arm_depth_writer_probe(DepthResourceFilter filter)
