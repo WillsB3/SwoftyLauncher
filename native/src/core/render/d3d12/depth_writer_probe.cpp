@@ -346,7 +346,7 @@ void STDMETHODCALLTYPE create_uav(ID3D12Device *device, ID3D12Resource *resource
         scene_lighting::clear_descriptor(at.ptr, lighting_slot);
 }
 
-void copy_cbvs(SIZE_T dst, SIZE_T src, UINT count, UINT stride)
+void copy_cbvs(SIZE_T dst, SIZE_T src, UINT count, UINT stride, ID3D12Device *device = nullptr)
 {
     if (!count || dst == src)
         return;
@@ -364,8 +364,14 @@ void copy_cbvs(SIZE_T dst, SIZE_T src, UINT count, UINT stride)
             destination[index].store(source ? source[index].load(std::memory_order_relaxed) : 0, std::memory_order_relaxed);
         }
     }
-    if (lighting)
-        scene_lighting::copy(dst, src, count, stride, destinations.lighting_slot(destination), sources.lighting_slot(source));
+    if (lighting) {
+        auto *lighting_dst = destinations.lighting_slot(destination);
+        auto *lighting_src = sources.lighting_slot(source);
+        if (!scene_lighting::copy_direct(lighting_dst, lighting_src, count, dst > src)) {
+            const UINT actual_stride = stride ? stride : device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+            scene_lighting::copy(dst, src, count, actual_stride, lighting_dst, lighting_src);
+        }
+    }
 }
 
 void put_dsv(SIZE_T at, Descriptor value)
@@ -427,7 +433,7 @@ void STDMETHODCALLTYPE copy_simple(ID3D12Device *device, UINT count, D3D12_CPU_D
     if (!enabled || !tracked_heap(type))
         return;
     if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
-        copy_cbvs(dst.ptr, src.ptr, count, device->GetDescriptorHandleIncrementSize(type));
+        copy_cbvs(dst.ptr, src.ptr, count, 0, device);
     } else {
         std::lock_guard lock(mutex);
         copy_dsvs(dst.ptr, src.ptr, count, device->GetDescriptorHandleIncrementSize(type));
@@ -661,7 +667,8 @@ void STDMETHODCALLTYPE draw(ID3D12GraphicsCommandList *list, UINT v, UINT n, UIN
 {
     DEPTH_PROFILE("direct draw dispatch");
     if (v && n) {
-        if (scene_lighting::enabled()) scene_lighting::draw(list, recorded_graphics_bindings(list));
+        if (scene_lighting::wants_draw(list))
+            scene_lighting::draw(list, recorded_graphics_bindings(list));
         record_draw(list);
     }
     call_original<void>(hooks.draw, list, v, n, first, base);
@@ -671,7 +678,8 @@ void STDMETHODCALLTYPE indexed(ID3D12GraphicsCommandList *list, UINT indices, UI
 {
     DEPTH_PROFILE("indexed draw dispatch");
     if (indices && n) {
-        if (scene_lighting::enabled()) scene_lighting::draw(list, recorded_graphics_bindings(list));
+        if (scene_lighting::wants_draw(list))
+            scene_lighting::draw(list, recorded_graphics_bindings(list));
         record_draw(list);
     }
     call_original<void>(hooks.indexed, list, indices, n, first, base, start);
@@ -700,7 +708,7 @@ void STDMETHODCALLTYPE indirect(ID3D12GraphicsCommandList *list, ID3D12CommandSi
 {
     DEPTH_PROFILE("indirect draw dispatch");
     if (max) {
-        if (scene_lighting::enabled()) {
+        if (scene_lighting::wants_draw(list)) {
             bool draws=false;
             {
                 std::shared_lock lock(pipeline_metadata);

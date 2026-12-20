@@ -1,5 +1,6 @@
 #include "core/render/d3d12/scene_lighting_probe.hpp"
 #include "core/render/d3d12/scene_lighting_logic.hpp"
+#include "core/render/d3d12/scene_lighting_address_filter.hpp"
 #include "core/render/d3d12_hooks.hpp"
 
 #include <swofty/mixin.hpp>
@@ -138,6 +139,9 @@ struct Named {
     Resource resource;
 };
 struct State {
+    AddressMembershipFilter lighting_resources;
+    AddressMembershipFilter target_views;
+    AddressMembershipFilter target_lists;
     std::mutex lock;
     std::map<SIZE_T, Descriptor> descriptors;
     std::unordered_map<ID3D12Resource *, Mapping> mappings;
@@ -162,6 +166,10 @@ thread_local Kind target_kind = Kind::none;
 constexpr Kind expected[] = {Kind::volume, Kind::exposure, Kind::sky,    Kind::point,
                              Kind::spot,   Kind::diffuse,  Kind::probes, Kind::shadow};
 constexpr UINT registers[] = {48, 39, 77, 78, 79, 26, 81, 32};
+bool is_scene_target(Kind kind)
+{
+    return kind == Kind::primary || kind == Kind::tonemap;
+}
 Kind kind_of(State &s, ID3D12Resource *r)
 {
     auto it = s.named.find(r);
@@ -209,6 +217,14 @@ void on_name(ID3D12Object *object, LPCWSTR name)
             ++it;
     }
     if (kind != Kind::none) {
+        if (kind >= Kind::volume)
+            s.lighting_resources.insert(reinterpret_cast<uintptr_t>(resource));
+        if (is_scene_target(kind)) {
+            // A resource can be named after its RTV has already been created.
+            for (const auto &[handle, target] : s.rtvs)
+                if (target == resource)
+                    s.target_views.insert(handle);
+        }
         s.named[resource] = kind;
         s.names.emplace(name, Named{kind, std::move(reference)});
     }
@@ -219,9 +235,11 @@ void on_rtv(ID3D12Resource *resource, D3D12_CPU_DESCRIPTOR_HANDLE at)
         return;
     auto &s = state();
     std::lock_guard guard(s.lock);
-    if (resource)
+    if (resource) {
+        if (is_scene_target(kind_of(s, resource)))
+            s.target_views.insert(at.ptr);
         s.rtvs[at.ptr] = resource;
-    else
+    } else
         s.rtvs.erase(at.ptr);
 }
 void on_targets(ID3D12GraphicsCommandList *list, UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL)
@@ -229,25 +247,54 @@ void on_targets(ID3D12GraphicsCommandList *list, UINT count, const D3D12_CPU_DES
     if (!enabled())
         return;
     auto &s = state();
-    std::lock_guard guard(s.lock);
-    Kind target = Kind::none;
-    if (count && rtvs) {
-        auto it = s.rtvs.find(rtvs[0].ptr);
-        if (it != s.rtvs.end())
-            target = kind_of(s, it->second);
-    }
-    auto &l = s.lists[list];
-    if (target != l.target)
-        l.last = {};
-    l.target = target;
+    const bool possible_target = count && rtvs && s.target_views.may_contain(rtvs[0].ptr);
     target_list = list;
-    target_kind = target;
+    target_kind = Kind::none;
+    // A command list that has never bound a scene target has no target state
+    // to clear. This is safe across recording threads and list reuse.
+    if (!possible_target && !s.target_lists.may_contain(reinterpret_cast<uintptr_t>(list)))
+        return;
+    std::lock_guard guard(s.lock);
+    if (possible_target) {
+        auto it = s.rtvs.find(rtvs[0].ptr);
+        if (it != s.rtvs.end()) {
+            const auto kind = kind_of(s, it->second);
+            if (is_scene_target(kind)) {
+                s.target_lists.insert(reinterpret_cast<uintptr_t>(list));
+                target_kind = kind;
+            }
+        }
+    }
+    auto found = s.lists.find(list);
+    if (found == s.lists.end()) {
+        if (target_kind == Kind::none)
+            return;
+        found = s.lists.try_emplace(list).first;
+    }
+    auto &l = found->second;
+    if (target_kind != l.target)
+        l.last = {};
+    l.target = target_kind;
+}
+bool may_affect_lighting(const AddressMembershipFilter &resources, const D3D12_RESOURCE_BARRIER &barrier)
+{
+    if (barrier.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION)
+        return resources.may_contain(reinterpret_cast<uintptr_t>(barrier.Transition.pResource));
+    if (barrier.Type != D3D12_RESOURCE_BARRIER_TYPE_ALIASING)
+        return false;
+    const auto before = reinterpret_cast<uintptr_t>(barrier.Aliasing.pResourceBefore);
+    const auto after = reinterpret_cast<uintptr_t>(barrier.Aliasing.pResourceAfter);
+    return may_affect_alias(resources, before, after);
 }
 void on_barriers(ID3D12GraphicsCommandList *list, UINT count, const D3D12_RESOURCE_BARRIER *barriers)
 {
-    if (!enabled())
+    if (!enabled() || !count || !barriers)
         return;
     auto &s = state();
+    if (std::none_of(barriers, barriers + count, [&](const auto &barrier) {
+            return may_affect_lighting(s.lighting_resources, barrier);
+        }))
+        return;
     std::lock_guard guard(s.lock);
     for (UINT i = 0; i < count; ++i) {
         const auto &b = barriers[i];
@@ -326,13 +373,12 @@ bool read_bytes(State &s, D3D12_GPU_VIRTUAL_ADDRESS address, void *out, SIZE_T s
     }
     return false;
 }
-bool read_camera(State &s, SIZE_T handle, Camera &camera)
+bool read_camera(State &s, const Descriptor &descriptor, Camera &camera)
 {
-    const auto d = cbv_descriptor(s, handle);
-    if (!d || d->bytes != 5888)
+    if (descriptor.bytes != 5888)
         return false;
-    return read_bytes(s, d->address + 512, camera.inverse_view.data(), sizeof camera.inverse_view) &&
-           read_bytes(s, d->address + 880, camera.position.data(), sizeof camera.position) && camera.valid();
+    return read_bytes(s, descriptor.address + 512, camera.inverse_view.data(), sizeof camera.inverse_view) &&
+           read_bytes(s, descriptor.address + 880, camera.position.data(), sizeof camera.position) && camera.valid();
 }
 bool valid_view(State &s, const Descriptor *d, unsigned index)
 {
@@ -341,7 +387,8 @@ bool valid_view(State &s, const Descriptor *d, unsigned index)
 std::optional<Source> source_of(State &s, const Handles &h)
 {
     Source value;
-    if (!read_camera(s, h.camera, value.camera))
+    const auto camera_descriptor = cbv_descriptor(s, h.camera);
+    if (!camera_descriptor || !read_camera(s, *camera_descriptor, value.camera))
         return {};
     const auto grid = cbv_descriptor(s, h.grid);
     if (!grid || grid->bytes != 256 || !read_bytes(s, grid->address, value.data.world_to_grid, 80))
@@ -357,9 +404,6 @@ std::optional<Source> source_of(State &s, const Handles &h)
             return {};
     std::copy(value.camera.inverse_view.begin(), value.camera.inverse_view.end(), value.data.inverse_view);
     std::copy(value.camera.position.begin(), value.camera.position.end(), value.data.camera_position);
-    const auto camera_descriptor = cbv_descriptor(s, h.camera);
-    if (!camera_descriptor)
-        return {};
     uint32_t light_counts[8]{};
     if (read_bytes(s, camera_descriptor->address + 4816, light_counts, sizeof light_counts)) {
         value.data.light_counts[0] = light_counts[0];
@@ -490,8 +534,6 @@ void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride, DescriptorSlot *desti
 {
     if (!enabled() || !count || !stride || dst == src)
         return;
-    if (copy_direct(destination, source, count, dst > src))
-        return;
     auto &s = state();
     std::lock_guard guard(s.lock);
     copy_tracked_descriptors(s.descriptors, dst, src, count, stride, destination, source);
@@ -562,10 +604,13 @@ void unmapped(ID3D12Resource *resource)
     std::lock_guard guard(s.lock);
     s.mappings.erase(resource);
 }
+bool wants_draw(ID3D12GraphicsCommandList *list)
+{
+    return enabled() && target_list == list && is_scene_target(target_kind);
+}
 void draw(ID3D12GraphicsCommandList *list, const ListState *bindings)
 {
-    if (!enabled() || !bindings || !bindings->known || target_list != list ||
-        (target_kind != Kind::primary && target_kind != Kind::tonemap))
+    if (!bindings || !bindings->known || !wants_draw(list))
         return;
     auto &s = state();
     std::lock_guard guard(s.lock);
@@ -676,8 +721,9 @@ void submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandList *const *lis
                 case EventKind::tone: {
                     owner.sample.reset();
                     Camera camera;
+                    const auto camera_descriptor = cbv_descriptor(s, event.bindings.camera);
                     auto *d = descriptor(s, event.bindings.views[1]);
-                    if (read_camera(s, event.bindings.camera, camera) && valid_view(s, d, 1))
+                    if (camera_descriptor && read_camera(s, *camera_descriptor, camera) && valid_view(s, d, 1))
                         timeline.tonemap(camera, reinterpret_cast<uintptr_t>(d->resource));
                     else
                         timeline.reset();

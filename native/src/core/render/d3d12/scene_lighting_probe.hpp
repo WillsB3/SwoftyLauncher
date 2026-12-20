@@ -39,10 +39,12 @@ void heap_destroy(SIZE_T begin, UINT stride, UINT count);
 void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, DescriptorSlot *slot);
 void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, DescriptorSlot *slot);
 void clear_descriptor(SIZE_T at, DescriptorSlot *slot);
+// Only invoked after the direct heap-slot copy has declined the range.
 void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride, DescriptorSlot *destination, const DescriptorSlot *source);
 void root(ID3D12RootSignature *signature, const void *blob, SIZE_T size);
 void mapped(ID3D12Resource *resource, const void *bytes);
 void unmapped(ID3D12Resource *resource);
+bool wants_draw(ID3D12GraphicsCommandList *list);
 void draw(ID3D12GraphicsCommandList *list, const ListState *state);
 void reset(ID3D12GraphicsCommandList *list);
 bool has_events(UINT count, ID3D12CommandList *const *lists);
