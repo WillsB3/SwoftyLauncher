@@ -27,7 +27,7 @@ inline constexpr size_t MAX_INPUTS = 8, SLOTS = 32;
 inline constexpr size_t OPTIONS_AT = 8, PARAMS_AT = 36, CONSTANT_COUNT = 56;
 // Root constant index of swofty_data_size: the bytes of the pass's data in t10, 0 without any.
 inline constexpr size_t DATA_SIZE_AT = 35;
-inline constexpr size_t HAS_SPRAY_EXPOSURE_AT = 52;
+inline constexpr size_t HAS_SPRAY_EXPOSURE_AT = 52, SCENE_LIGHTING_OFFSET_AT = 53;
 
 struct TexDecl {
     std::string name, file;
@@ -48,7 +48,7 @@ struct PassDecl {
     std::string name, dxil, output;
     std::vector<std::string> inputs;
     uint32_t threads[2] = {8, 8};
-    bool raw = false, requires_data = false, spray_exposure = false;
+    bool raw = false, requires_data = false, spray_exposure = false, scene_lighting = false;
     double budget_ms = 1.5;
 };
 
@@ -104,6 +104,7 @@ inline std::vector<EffectDecl> parse_effects(const std::string &text)
             x.raw = p["raw"].type == json::Value::Bool && p["raw"].b;
             x.requires_data = p["requires_data"].type == json::Value::Bool && p["requires_data"].b;
             x.spray_exposure = p["spray_exposure"].type == json::Value::Bool && p["spray_exposure"].b;
+            x.scene_lighting = p["scene_lighting"].type == json::Value::Bool && p["scene_lighting"].b;
             if (p["budget_ms"].type == json::Value::Num && p["budget_ms"].n > 0)
                 x.budget_ms = p["budget_ms"].n;
             d.passes.push_back(std::move(x));

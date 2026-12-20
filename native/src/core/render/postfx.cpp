@@ -69,10 +69,12 @@ void hook_present(IDXGISwapChain3 *sc, const d3d12::Swapchain *known, void *call
 void hook_reset(ID3D12GraphicsCommandList *list)
 {
     d3d12::depth_writer_reset(list);
+    d3d12::scene_lighting::reset(list);
     pipeline.placement.on_reset(list);
 }
 
-bool watches_depth(ID3D12Resource *resource) { return (pipeline.watched.bits(resource) & W_DEPTH) != 0; }
+bool depth_writer_requested=false;
+bool watches_depth(ID3D12Resource *resource) { return depth_writer_requested && (pipeline.watched.bits(resource) & W_DEPTH) != 0; }
 
 void hook_render_targets(ID3D12GraphicsCommandList *list, UINT n, const D3D12_CPU_DESCRIPTOR_HANDLE *rtvs, BOOL single)
 {
@@ -416,6 +418,10 @@ void Pipeline::setup()
     const bool declared_spray =
         std::any_of(config.passes.begin(), config.passes.end(), [](const auto &pass) { return pass.spray_exposure; });
     live_spray_readback::init(declared_spray);
+    const bool lighting_requested = std::any_of(config.passes.begin(), config.passes.end(),
+        [](const RenderPass &pass) { return pass.scene_lighting && !pass.off; });
+    const bool lighting_build = lighting_requested && runtime::running_build() == runtime::build_proof::Build::steam_1_0_145;
+    if (lighting_build) d3d12::scene_lighting::setup();
     d3d12::on_setname(hook_setname);
     d3d12::on_barrier(hook_barrier);
     d3d12::on_exec(hook_exec);
@@ -436,7 +442,8 @@ void Pipeline::setup()
     const bool projection_requested =
         std::any_of(config.passes.begin(), config.passes.end(), [](const RenderPass &p) { return p.depth_projection && !p.off; });
     const bool writer_trace = GetEnvironmentVariableA("SWOFTY_DEPTH_WRITER_TRACE", v, sizeof v) && std::strcmp(v, "1") == 0;
-    if (placement.state_armed && (projection_requested || writer_trace) &&
+    depth_writer_requested=projection_requested || writer_trace;
+    if (placement.state_armed && (projection_requested || writer_trace || lighting_build) &&
         runtime::running_build() == runtime::build_proof::Build::steam_1_0_145)
         swofty::log("[depth-writer] F1 25 Steam probe %s",
                     d3d12::arm_depth_writer_probe(watches_depth) ? "armed" : "unavailable");

@@ -4,6 +4,7 @@
 #include "core/render/postfx/texture_logic.hpp"
 #include "core/render/postfx/view_logic.hpp"
 #include "core/render/d3d12/depth_writer_probe.hpp"
+#include "core/render/d3d12/scene_lighting_probe.hpp"
 
 #include <windows.h>
 
@@ -16,10 +17,11 @@
 namespace render::postfx {
 
 // A pass's descriptor table: t0 the picture, t1 depth, t2..t9 its inputs, t10 native addon data,
-// t11 spray exposure, u0 its output (TABLE - 1).
+// t11 spray exposure, t12..t19 optional scene illumination, u0 its output (TABLE - 1).
 // DATA_MAX bytes of addon data at most a pass, DATA_ALIGN apart in a slot's upload buffer.
 inline constexpr UINT FRAMES = 8, MAX_PASSES = 64, CONSTANTS = CONSTANT_COUNT, BUDGET_FRAMES = 120, INPUTS = 8,
-                      DATA_AT = 2 + INPUTS, SPRAY_EXPOSURE_AT = DATA_AT + 1, TABLE = SPRAY_EXPOSURE_AT + 2, DATA_MAX = 64 * 1024,
+                      DATA_AT = 2 + INPUTS, SPRAY_EXPOSURE_AT = DATA_AT + 1, SCENE_LIGHTING_AT = SPRAY_EXPOSURE_AT + 1,
+                      TABLE = SCENE_LIGHTING_AT + d3d12::scene_lighting::resource_count + 1, DATA_MAX = 64 * 1024,
                       DATA_ALIGN = 256;
 inline constexpr UINT MIP_STEPS = 512;
 inline constexpr D3D12_RESOURCE_STATES HOME = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
@@ -44,7 +46,7 @@ struct RenderPass {
     double budget_ms = 1.5;
     ID3D12PipelineState *pso = nullptr;
     bool off = false, on = true, ruled_off = false, requires_data = false, depth_projection = false;
-    bool spray_exposure = false;
+    bool spray_exposure = false, scene_lighting = false;
     const char *why = nullptr;
     double ms_sum = 0, ms_peak = 0;
     unsigned ms_frames = 0, over = 0;
@@ -94,6 +96,7 @@ struct Slot {
     uint8_t *data_at = nullptr;
     UINT data_cap = 0;
     std::vector<d3d12::PendingDepthProjectionPtr> depth_uploads;
+    std::vector<d3d12::scene_lighting::PendingPtr> scene_uploads;
 
     bool gpu_done() const { return !pending && fence->GetCompletedValue() >= fence_value; }
 };

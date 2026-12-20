@@ -1,4 +1,5 @@
 #include "core/render/d3d12/depth_writer_probe.hpp"
+#include "core/render/d3d12/scene_lighting_probe.hpp"
 
 #include "core/diagnostics/perf.hpp"
 #include "core/render/d3d12/hooking.hpp"
@@ -226,6 +227,7 @@ public:
         const ULONG references = --references_;
         if (!references) {
             heap_->alive.store(false, std::memory_order_release);
+            scene_lighting::heap_destroy(heap_->begin, heap_->stride, heap_->count);
             auto &directory = cbv_directory();
             {
                 std::unique_lock lock(directory.mutex);
@@ -281,6 +283,7 @@ HRESULT STDMETHODCALLTYPE create_heap(ID3D12Device *device, const D3D12_DESCRIPT
     const SIZE_T begin = heap->GetCPUDescriptorHandleForHeapStart().ptr;
     const UINT stride = device->GetDescriptorHandleIncrementSize(desc->Type);
     if (begin && stride && desc->NumDescriptors) {
+        scene_lighting::heap_destroy(begin, stride, desc->NumDescriptors);
         auto metadata = std::make_shared<CbvHeap>(begin, stride, desc->NumDescriptors);
         auto *lifetime = new CbvHeapLifetime(metadata);
         constexpr GUID key = {0x8310856e, 0x42fe, 0x4d21, {0x92, 0xf9, 0xb5, 0x28, 0x2b, 0xc2, 0x61, 0x83}};
@@ -307,6 +310,7 @@ void STDMETHODCALLTYPE create_cbv(ID3D12Device *device, const D3D12_CONSTANT_BUF
 {
     DEPTH_PROFILE("CBV descriptors");
     call_original<void>(hooks.cbv, device, desc, at);
+    scene_lighting::cbv(at.ptr, desc);
     if (enabled)
         set_cbv(at.ptr, desc && desc->SizeInBytes == scene_size ? desc->BufferLocation : 0);
 }
@@ -315,6 +319,7 @@ void STDMETHODCALLTYPE create_srv(ID3D12Device *device, ID3D12Resource *resource
                                   D3D12_CPU_DESCRIPTOR_HANDLE at)
 {
     call_original<void>(hooks.srv, device, resource, desc, at);
+    scene_lighting::srv(at.ptr, resource, desc);
     if (enabled)
         set_cbv(at.ptr, 0);
 }
@@ -323,6 +328,7 @@ void STDMETHODCALLTYPE create_uav(ID3D12Device *device, ID3D12Resource *resource
                                   const D3D12_UNORDERED_ACCESS_VIEW_DESC *desc, D3D12_CPU_DESCRIPTOR_HANDLE at)
 {
     call_original<void>(hooks.uav, device, resource, counter, desc, at);
+    scene_lighting::clear_descriptor(at.ptr);
     if (enabled)
         set_cbv(at.ptr, 0);
 }
@@ -404,6 +410,7 @@ void STDMETHODCALLTYPE copy_simple(ID3D12Device *device, UINT count, D3D12_CPU_D
         return;
     if (type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV) {
         copy_cbvs(dst.ptr, src.ptr, count);
+        scene_lighting::copy(dst.ptr, src.ptr, count, device->GetDescriptorHandleIncrementSize(type));
     } else {
         std::lock_guard lock(mutex);
         copy_dsvs(dst.ptr, src.ptr, count, device->GetDescriptorHandleIncrementSize(type));
@@ -430,8 +437,10 @@ void STDMETHODCALLTYPE copy_descriptors(ID3D12Device *device, UINT nd, const D3D
         const UINT count = (std::min)(dsize - di, ssize - si);
         const SIZE_T to = dst[d].ptr + SIZE_T(di) * stride;
         const SIZE_T from = src[s].ptr + SIZE_T(si) * stride;
-        if (cbv)
+        if (cbv) {
             copy_cbvs(to, from, count);
+            scene_lighting::copy(to, from, count, stride);
+        }
         else
             copy_dsvs(to, from, count, stride);
         di += count;
@@ -487,6 +496,7 @@ HRESULT STDMETHODCALLTYPE create_root(ID3D12Device *device, UINT mask, const voi
     auto hr = call_original<HRESULT>(hooks.root, device, mask, blob, size, iid, out);
     if (!enabled || FAILED(hr) || !out || !*out)
         return hr;
+    scene_lighting::root(static_cast<ID3D12RootSignature *>(*out), blob, size);
     auto slot = scene_table(blob, size);
     std::lock_guard lock(pipeline_metadata);
     auto *root = static_cast<ID3D12RootSignature *>(*out);
@@ -512,6 +522,7 @@ HRESULT STDMETHODCALLTYPE map(ID3D12Resource *resource, UINT sub, const D3D12_RA
 {
     auto hr = call_original<HRESULT>(hooks.map, resource, sub, range, out);
     if (enabled && SUCCEEDED(hr) && sub == 0 && out && *out) {
+        scene_lighting::mapped(resource, *out);
         const auto desc = resource->GetDesc();
         if (desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
             std::lock_guard lock(mutex);
@@ -524,6 +535,7 @@ HRESULT STDMETHODCALLTYPE map(ID3D12Resource *resource, UINT sub, const D3D12_RA
 void STDMETHODCALLTYPE unmap(ID3D12Resource *resource, UINT sub, const D3D12_RANGE *range)
 {
     if (enabled && sub == 0) {
+        scene_lighting::unmapped(resource);
         std::lock_guard lock(mutex);
         mappings.erase(resource);
     }
@@ -632,16 +644,20 @@ void record_draw(ID3D12GraphicsCommandList *list, ID3D12CommandSignature *indire
 void STDMETHODCALLTYPE draw(ID3D12GraphicsCommandList *list, UINT v, UINT n, UINT first, UINT base)
 {
     DEPTH_PROFILE("direct draw dispatch");
-    if (v && n)
+    if (v && n) {
+        if (scene_lighting::enabled()) scene_lighting::draw(list, recorded_graphics_bindings(list));
         record_draw(list);
+    }
     call_original<void>(hooks.draw, list, v, n, first, base);
 }
 
 void STDMETHODCALLTYPE indexed(ID3D12GraphicsCommandList *list, UINT indices, UINT n, UINT first, INT base, UINT start)
 {
     DEPTH_PROFILE("indexed draw dispatch");
-    if (indices && n)
+    if (indices && n) {
+        if (scene_lighting::enabled()) scene_lighting::draw(list, recorded_graphics_bindings(list));
         record_draw(list);
+    }
     call_original<void>(hooks.indexed, list, indices, n, first, base, start);
 }
 
@@ -667,8 +683,18 @@ void STDMETHODCALLTYPE indirect(ID3D12GraphicsCommandList *list, ID3D12CommandSi
                                 ID3D12Resource *args, UINT64 at, ID3D12Resource *count, UINT64 count_at)
 {
     DEPTH_PROFILE("indirect draw dispatch");
-    if (max)
+    if (max) {
+        if (scene_lighting::enabled()) {
+            bool draws=false;
+            {
+                std::shared_lock lock(pipeline_metadata);
+                const auto found=indirect_draws.find(signature);
+                draws=found!=indirect_draws.end() && found->second;
+            }
+            if (draws) scene_lighting::draw(list,recorded_graphics_bindings(list));
+        }
         record_draw(list, signature);
+    }
     call_original<void>(hooks.indirect, list, signature, max, args, at, count, count_at);
 }
 

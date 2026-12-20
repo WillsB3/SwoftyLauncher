@@ -542,3 +542,23 @@ One eligible request for the target is enough. Release a request by calling with
 without an eligible request or an unrecognized draw leaves the stock effect active. The game
 continues simulating the particles.
 The recognizer covers the verified Steam 1.0.145 pipeline.
+
+
+### Experimental native scene lighting
+
+On the supported F1 25 Steam 1.0.145 renderer, a pass can declare `"scene_lighting": true`.
+The experimental input is associated in direct-queue submission order with a qualified primary
+forward draw and its tone-map draw. It is independent of any addon and only tracks the relevant
+resources when a pass opts in. The source can be unavailable; do not sample an unavailable resource.
+
+`scene_lighting_valid()` returns a bit mask. Bit 0 supplies the irradiance volume and camera/grid
+context, bit 1 the game's scene exposure buffer, bit 2 the direct-light buffers, bit 3 the diffuse
+probe cube array and records, and bit 4 the near sky shadow slice. The underlying read-only shader
+resources are declared in `swofty/postfx.hlsli`. An implementation may use the grid when it covers
+the query point and the diffuse probes outside it. The exposure buffer's float index 1 is the
+current multiplier; do not apply it again to the already exposed scene picture.
+
+The source is intentionally unavailable on unrecognized layouts, mismatched cameras, unknown resource
+states or unsupported builds. Missing inputs are reported separately. The current prototype needs
+in-game validation across frame generation, replays, runtime resource lifetimes and performance before
+this contract can be considered stable.

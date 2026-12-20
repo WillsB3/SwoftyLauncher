@@ -94,6 +94,7 @@ src/core/render/d3d12/swapchain_hooks.cpp
 src/core/render/d3d12/device_hooks.cpp
 src/core/render/d3d12/list_state.cpp
 src/core/render/d3d12/depth_writer_probe.cpp
+src/core/render/d3d12/scene_lighting_probe.cpp
 src/core/render/d3d12/stock_lens.cpp
 src/core/render/d3d12/srv_clamp.cpp
 src/core/render/d3d12/rtas_guard.cpp
