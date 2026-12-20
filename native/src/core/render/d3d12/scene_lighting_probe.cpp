@@ -58,6 +58,8 @@ struct Descriptor {
     D3D12_GPU_VIRTUAL_ADDRESS address = 0;
     UINT bytes = 0;
     Resource owned;
+    DescriptorValue slot_value() const { return resource ? sparse_slot : cbv_value(address, bytes); }
+    static Descriptor from_value(DescriptorValue value) { return {nullptr, {}, cbv_address(value), cbv_size(value), {}}; }
 };
 struct Mapping {
     D3D12_GPU_VIRTUAL_ADDRESS base;
@@ -169,6 +171,18 @@ const Descriptor *descriptor(State &s, SIZE_T handle)
 {
     auto it = s.descriptors.find(handle);
     return it == s.descriptors.end() ? nullptr : &it->second;
+}
+std::optional<Descriptor> cbv_descriptor(State &s, SIZE_T handle)
+{
+    if (const auto value = cached_value(handle); value && *value != sparse_slot) {
+        if (is_cbv_value(*value))
+            return Descriptor::from_value(*value);
+        return {};
+    }
+    const auto *entry = descriptor(s, handle);
+    if (entry && entry->bytes)
+        return *entry;
+    return {};
 }
 void on_name(ID3D12Object *object, LPCWSTR name)
 {
@@ -314,7 +328,7 @@ bool read_bytes(State &s, D3D12_GPU_VIRTUAL_ADDRESS address, void *out, SIZE_T s
 }
 bool read_camera(State &s, SIZE_T handle, Camera &camera)
 {
-    const auto *d = descriptor(s, handle);
+    const auto d = cbv_descriptor(s, handle);
     if (!d || d->bytes != 5888)
         return false;
     return read_bytes(s, d->address + 512, camera.inverse_view.data(), sizeof camera.inverse_view) &&
@@ -329,7 +343,7 @@ std::optional<Source> source_of(State &s, const Handles &h)
     Source value;
     if (!read_camera(s, h.camera, value.camera))
         return {};
-    const auto *grid = descriptor(s, h.grid);
+    const auto grid = cbv_descriptor(s, h.grid);
     if (!grid || grid->bytes != 256 || !read_bytes(s, grid->address, value.data.world_to_grid, 80))
         return {};
     uint32_t ibl_info[8]{};
@@ -343,7 +357,9 @@ std::optional<Source> source_of(State &s, const Handles &h)
             return {};
     std::copy(value.camera.inverse_view.begin(), value.camera.inverse_view.end(), value.data.inverse_view);
     std::copy(value.camera.position.begin(), value.camera.position.end(), value.data.camera_position);
-    const auto *camera_descriptor = descriptor(s, h.camera);
+    const auto camera_descriptor = cbv_descriptor(s, h.camera);
+    if (!camera_descriptor)
+        return {};
     uint32_t light_counts[8]{};
     if (read_bytes(s, camera_descriptor->address + 4816, light_counts, sizeof light_counts)) {
         value.data.light_counts[0] = light_counts[0];
@@ -415,22 +431,21 @@ void heap_destroy(SIZE_T begin, UINT stride, UINT count)
     while (it != s.descriptors.end() && it->first - begin < SIZE_T(stride) * count)
         it = s.descriptors.erase(it);
 }
-void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, Presence *presence)
+void cbv(SIZE_T at, const D3D12_CONSTANT_BUFFER_VIEW_DESC *desc, DescriptorSlot *slot)
 {
     if (!enabled())
         return;
-    const bool candidate = desc && (desc->SizeInBytes == 5888 || desc->SizeInBytes == 256);
-    if (!candidate && !may_contain_lighting(presence))
+    const auto value = desc ? cbv_value(desc->BufferLocation, desc->SizeInBytes) : empty_slot;
+    if (replace_direct(slot, value))
         return;
     auto &s = state();
     std::lock_guard guard(s.lock);
-    if (candidate)
-        s.descriptors[at] = Descriptor{nullptr, {}, desc->BufferLocation, desc->SizeInBytes, {}};
-    else
-        s.descriptors.erase(at);
-    publish_presence(presence, candidate);
+    std::optional<Descriptor> entry;
+    if (value != empty_slot)
+        entry = Descriptor{nullptr, {}, desc->BufferLocation, desc->SizeInBytes, {}};
+    store_tracked_descriptor(s.descriptors, at, slot, entry);
 }
-void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, Presence *presence)
+void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_DESC *desc, DescriptorSlot *slot)
 {
     if (!enabled())
         return;
@@ -454,36 +469,32 @@ void srv(SIZE_T at, ID3D12Resource *resource, const D3D12_SHADER_RESOURCE_VIEW_D
                         (n == 128 && stride == 160);
         }
     }
-    if (!candidate && !may_contain_lighting(presence))
+    if (!candidate && replace_direct(slot, empty_slot))
         return;
     auto &s = state();
     std::lock_guard guard(s.lock);
+    std::optional<Descriptor> entry;
     if (candidate)
-        s.descriptors[at] = Descriptor{resource, *desc, 0, 0, {}};
-    else
-        s.descriptors.erase(at);
-    publish_presence(presence, candidate);
+        entry = Descriptor{resource, *desc, 0, 0, {}};
+    store_tracked_descriptor(s.descriptors, at, slot, entry);
 }
-void clear_descriptor(SIZE_T at, Presence *presence)
+void clear_descriptor(SIZE_T at, DescriptorSlot *slot)
 {
-    if (!enabled() || !may_contain_lighting(presence))
+    if (!enabled() || replace_direct(slot, empty_slot))
         return;
     auto &s = state();
     std::lock_guard guard(s.lock);
-    s.descriptors.erase(at);
-    publish_presence(presence, false);
+    store_tracked_descriptor(s.descriptors, at, slot, std::optional<Descriptor>{});
 }
-void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride, Presence *destination, const Presence *source)
+void copy(SIZE_T dst, SIZE_T src, UINT count, UINT stride, DescriptorSlot *destination, const DescriptorSlot *source)
 {
     if (!enabled() || !count || !stride || dst == src)
         return;
-    // An empty source and destination cannot change the sparse descriptor map.
-    // Untracked heaps and overwrites of relevant descriptors take the full path.
-    if (!may_contain_lighting(source, count) && !may_contain_lighting(destination, count))
+    if (copy_direct(destination, source, count, dst > src))
         return;
     auto &s = state();
     std::lock_guard guard(s.lock);
-    copy_tracked_descriptors(s.descriptors, dst, src, count, stride, destination);
+    copy_tracked_descriptors(s.descriptors, dst, src, count, stride, destination, source);
 }
 void root(ID3D12RootSignature *signature, const void *blob, SIZE_T size)
 {
@@ -571,7 +582,7 @@ void draw(ID3D12GraphicsCommandList *list, const ListState *bindings)
     Handles h;
     h.camera = table_handle(l, *bindings, *layout.scene);
     h.views[1] = table_handle(l, *bindings, *layout.views[1]);
-    const auto *camera = descriptor(s, h.camera);
+    const auto camera = cbv_descriptor(s, h.camera);
     if (!camera || camera->bytes != 5888 || !valid_view(s, descriptor(s, h.views[1]), 1))
         return;
     std::array<uintptr_t, resource_count + 2> identity{};
@@ -581,7 +592,7 @@ void draw(ID3D12GraphicsCommandList *list, const ListState *bindings)
         if (!layout.grid)
             return;
         h.grid = table_handle(l, *bindings, *layout.grid);
-        const auto *grid = descriptor(s, h.grid);
+        const auto grid = cbv_descriptor(s, h.grid);
         if (!grid || grid->bytes != 256)
             return;
         identity[1] = grid->address;

@@ -1,5 +1,5 @@
 #include "core/render/d3d12/scene_lighting_logic.hpp"
-#include "core/render/d3d12/scene_lighting_presence.hpp"
+#include "core/render/d3d12/scene_lighting_descriptor_slots.hpp"
 #include <map>
 #include <cassert>
 #include <iostream>
@@ -25,31 +25,46 @@ struct Source {
             probes = other.probes;
     }
 };
+struct TestDescriptor {
+    DescriptorValue value;
+    int payload;
+    DescriptorValue slot_value() const { return value; }
+    static TestDescriptor from_value(DescriptorValue value) { return {value, 0}; }
+};
+
 void test_descriptor_presence()
 {
-    std::array<Presence, 6> presence{};
-    assert(!may_contain_lighting(presence.data(), presence.size()));
-    assert(may_contain_lighting(nullptr, 1));
-    std::map<uintptr_t, int> descriptors{{100, 7}, {116, 9}, {140, 11}};
-    publish_presence(&presence[0], true);
-    publish_presence(&presence[2], true);
-    publish_presence(&presence[5], true);
-    assert(may_contain_lighting(&presence[0], 3));
-    assert(!may_contain_lighting(&presence[3], 2));
-    // Overlap shifts two relevant descriptors to the right and clears the gap.
-    copy_tracked_descriptors(descriptors, 108, 100, 3, 8, &presence[1]);
-    assert(descriptors.at(108) == 7 && descriptors.at(124) == 9);
-    assert(!descriptors.contains(116) && !may_contain_lighting(&presence[2]));
-    assert(may_contain_lighting(&presence[1]) && may_contain_lighting(&presence[3]));
-    assert(descriptors.at(140) == 11 && may_contain_lighting(&presence[5]));
-    // Empty source overwrites a relevant destination; unknown source still
-    // takes the authoritative map path and can publish a matching destination.
-    copy_tracked_descriptors(descriptors, 108, 132, 1, 8, &presence[1]);
-    assert(!descriptors.contains(108) && !may_contain_lighting(&presence[1]));
-    copy_tracked_descriptors(descriptors, 108, 140, 1, 8, &presence[1]);
-    assert(descriptors.at(108) == 11 && may_contain_lighting(&presence[1]));
-    copy_tracked_descriptors(descriptors, 200, 108, 1, 8, nullptr);
-    assert(descriptors.at(200) == 11);
+    std::array<DescriptorSlot, 8> slots{};
+    const auto camera = cbv_value(4096, 5888);
+    const auto grid = cbv_value(8192, 256);
+    assert(cbv_address(camera) == 4096 && cbv_size(camera) == 5888);
+    assert(cbv_address(grid) == 8192 && cbv_size(grid) == 256);
+    assert(cbv_value(4096, 64) == empty_slot && cbv_value(4097, 256) == sparse_slot);
+    assert(replace_direct(&slots[0], camera) && replace_direct(&slots[1], grid));
+    assert(copy_direct(&slots[1], &slots[0], 2, true));
+    assert(slots[1] == camera && slots[2] == grid);
+    assert(!copy_direct(nullptr, &slots[0], 1, false));
+    std::map<uintptr_t, TestDescriptor> descriptors;
+    slots[2].store(sparse_slot);
+    descriptors.emplace(116, TestDescriptor{sparse_slot, 9});
+    assert(!copy_direct(&slots[1], &slots[0], 3, true));
+    copy_tracked_descriptors(descriptors, 108, 100, 3, 8, &slots[1], &slots[0]);
+    assert(slots[1] == camera && slots[2] == camera && slots[3] == sparse_slot);
+    assert(!descriptors.contains(116) && descriptors.at(124).payload == 9);
+    assert(!replace_direct(&slots[3], empty_slot));
+    copy_tracked_descriptors(descriptors, 124, 132, 1, 8, &slots[3], &slots[4]);
+    assert(slots[3] == empty_slot && !descriptors.contains(124));
+    // Transfer in both directions across an unknown heap, preserving a sparse
+    // texture view and the full constant-buffer address and size.
+    copy_tracked_descriptors(descriptors, 200, 108, 1, 8, nullptr, &slots[1]);
+    assert(descriptors.at(200).value == camera);
+    copy_tracked_descriptors(descriptors, 116, 200, 1, 8, &slots[2], nullptr);
+    assert(slots[2] == camera && !descriptors.contains(116));
+    descriptors.emplace(208, TestDescriptor{sparse_slot, 11});
+    copy_tracked_descriptors(descriptors, 116, 200, 2, 8, &slots[2], nullptr);
+    assert(slots[2] == camera && slots[3] == sparse_slot && descriptors.at(124).payload == 11);
+    copy_tracked_descriptors(descriptors, 300, 116, 2, 8, nullptr, &slots[2]);
+    assert(descriptors.at(300).value == camera && descriptors.at(308).payload == 11);
 }
 
 int main()
