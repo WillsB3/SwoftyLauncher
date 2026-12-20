@@ -131,6 +131,7 @@ struct State {
     std::unordered_map<ID3D12CommandQueue *, Queue> queues;
     std::unordered_map<ID3D12Resource *, D3D12_RESOURCE_STATES> states;
     unsigned reports = 0;
+    bool trace = false;
 };
 State &state()
 {
@@ -378,6 +379,8 @@ struct Pending {
 bool enabled() { return active.load(std::memory_order_relaxed); }
 void setup()
 {
+    wchar_t trace[2]{};
+    state().trace = GetEnvironmentVariableW(L"SWOFTY_SCENE_LIGHTING_TRACE", trace, 2) == 1 && trace[0] == L'1';
     active.store(true, std::memory_order_release);
     on_setname(on_name);
     on_create_rtv(on_rtv);
@@ -693,7 +696,7 @@ void submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandList *const *lis
                         pending->held = std::move(source->resources);
                         updates.push_back(pending);
                     }
-                    if (s.reports++ < 120)
+                    if (s.trace || s.reports++ < 120)
                         swofty::log(
                             "[scene-lighting] sample valid=%u association=%s readable volume=%d exposure=%d probe=%d shadow=%d",
                             pending->upload->valid, owner.reason, source && shader_readable(s, source->resources[0]),
