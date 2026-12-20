@@ -154,6 +154,7 @@ UNITS = [
     Unit('mfd_rows', 'Race MFD addon rows unit test'),
     Unit('player_name', 'Player name sanitising unit test'),
     Unit('postfx', 'Post-process pass logic unit test'),
+    Unit('scene_lighting_logic', 'Scene lighting ownership and filtering unit test'),
     Unit('race_control', 'Race control events unit test', 'zig'),
     Unit('live_udp', 'Live state UDP source, race HUD visibility and broadcast race control events unit test', 'zig'),
     Unit('tyre_damage', 'Tyre damage events unit test', 'zig'),
@@ -468,6 +469,11 @@ SCRIPTS = [
     Script('content', 'Content registries (row engine, Classic Seasons lowering, variants, stat-id pools)',
            ['bash', 'native/test/run_content_test.sh', '{out}'], programs=CONTENT),
     Script('bind', 'Binding resolver Wine test', ['bash', 'native/test/run_bind_test.sh'], wine=True),
+    Script('scene_lighting_context', 'Native scene lighting context reads',
+           ['wine', '{out}/scene_lighting_context_test.exe'], wine=True, programs=[
+               Program('scene_lighting_context_test.exe', [Objects(['test/scene_lighting_context_test.cpp'],
+                                                                      ['-std=c++23', '-Isrc', '-I../packages/sdk/include'],
+                                                                      WINDOWS)])]),
     Script('career_ops', 'Career operations planner and SDK calls host test', each(
         'lineup_plan_test', 'teams_plan_test', 'finalise_chunks_test', 'my_team_plan_test', 'power_units_test', 'sdk_ops_test', 'ops_logic_test', 'sdk_ops_v4_test', 'sdk_ops_v6_test',
         'sdk_ops_v7_test', 'sdk_ops_v8_test'), cwd='test', programs=CAREER_OPS),

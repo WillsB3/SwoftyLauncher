@@ -141,6 +141,7 @@ struct ListState {
 // The game records a command list on one thread at a time. These are used only
 // on that recording thread, before the list's state can change.
 const ListState *recorded_depth_bindings(ID3D12GraphicsCommandList *list);
+const ListState *recorded_graphics_bindings(ID3D12GraphicsCommandList *list);
 void note_depth_target(ID3D12GraphicsCommandList *list, DepthWriterList *writer);
 bool arm_list_state();
 ID3D12PipelineState *bound_pipeline(ID3D12GraphicsCommandList *list);

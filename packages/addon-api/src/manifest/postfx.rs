@@ -29,6 +29,9 @@ pub struct PostFx {
     /// Request projection coefficients for the scene depth texture.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub depth_projection: bool,
+    /// Request the current primary scene's native illumination inputs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scene_lighting: bool,
     /// Read GPU spray exposure for the current onboard view.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spray_exposure: bool,

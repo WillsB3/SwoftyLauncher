@@ -1,4 +1,5 @@
 #include "core/render/d3d12/depth_writer_probe.hpp"
+#include "core/render/d3d12/scene_lighting_probe.hpp"
 
 #include "core/diagnostics/perf.hpp"
 #include "core/render/d3d12/hooking.hpp"
@@ -487,6 +488,7 @@ HRESULT STDMETHODCALLTYPE create_root(ID3D12Device *device, UINT mask, const voi
     auto hr = call_original<HRESULT>(hooks.root, device, mask, blob, size, iid, out);
     if (!enabled || FAILED(hr) || !out || !*out)
         return hr;
+    scene_lighting::root(static_cast<ID3D12RootSignature *>(*out), blob, size);
     auto slot = scene_table(blob, size);
     std::lock_guard lock(pipeline_metadata);
     auto *root = static_cast<ID3D12RootSignature *>(*out);
@@ -512,6 +514,7 @@ HRESULT STDMETHODCALLTYPE map(ID3D12Resource *resource, UINT sub, const D3D12_RA
 {
     auto hr = call_original<HRESULT>(hooks.map, resource, sub, range, out);
     if (enabled && SUCCEEDED(hr) && sub == 0 && out && *out) {
+        scene_lighting::mapped(resource, *out);
         const auto desc = resource->GetDesc();
         if (desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER) {
             std::lock_guard lock(mutex);
@@ -524,6 +527,7 @@ HRESULT STDMETHODCALLTYPE map(ID3D12Resource *resource, UINT sub, const D3D12_RA
 void STDMETHODCALLTYPE unmap(ID3D12Resource *resource, UINT sub, const D3D12_RANGE *range)
 {
     if (enabled && sub == 0) {
+        scene_lighting::unmapped(resource);
         std::lock_guard lock(mutex);
         mappings.erase(resource);
     }
@@ -632,16 +636,22 @@ void record_draw(ID3D12GraphicsCommandList *list, ID3D12CommandSignature *indire
 void STDMETHODCALLTYPE draw(ID3D12GraphicsCommandList *list, UINT v, UINT n, UINT first, UINT base)
 {
     DEPTH_PROFILE("direct draw dispatch");
-    if (v && n)
+    if (v && n) {
+        if (scene_lighting::wants_draw(list))
+            scene_lighting::draw(list, recorded_graphics_bindings(list));
         record_draw(list);
+    }
     call_original<void>(hooks.draw, list, v, n, first, base);
 }
 
 void STDMETHODCALLTYPE indexed(ID3D12GraphicsCommandList *list, UINT indices, UINT n, UINT first, INT base, UINT start)
 {
     DEPTH_PROFILE("indexed draw dispatch");
-    if (indices && n)
+    if (indices && n) {
+        if (scene_lighting::wants_draw(list))
+            scene_lighting::draw(list, recorded_graphics_bindings(list));
         record_draw(list);
+    }
     call_original<void>(hooks.indexed, list, indices, n, first, base, start);
 }
 
@@ -667,8 +677,19 @@ void STDMETHODCALLTYPE indirect(ID3D12GraphicsCommandList *list, ID3D12CommandSi
                                 ID3D12Resource *args, UINT64 at, ID3D12Resource *count, UINT64 count_at)
 {
     DEPTH_PROFILE("indirect draw dispatch");
-    if (max)
+    if (max) {
+        if (scene_lighting::wants_draw(list)) {
+            bool draws = false;
+            {
+                std::shared_lock lock(pipeline_metadata);
+                const auto found = indirect_draws.find(signature);
+                draws = found != indirect_draws.end() && found->second;
+            }
+            if (draws)
+                scene_lighting::draw(list, recorded_graphics_bindings(list));
+        }
         record_draw(list, signature);
+    }
     call_original<void>(hooks.indirect, list, signature, max, args, at, count, count_at);
 }
 
