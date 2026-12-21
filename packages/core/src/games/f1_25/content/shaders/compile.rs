@@ -281,6 +281,9 @@ pub fn build_files(store: &Store, profile: &Profile) -> BuildFiles {
             if pass.spray_exposure {
                 v["spray_exposure"] = serde_json::Value::Bool(true);
             }
+            if pass.scene_lighting {
+                v["scene_lighting"] = serde_json::Value::Bool(true);
+            }
             if let Some(when) = &pass.when {
                 v["when"] = when.clone();
             }

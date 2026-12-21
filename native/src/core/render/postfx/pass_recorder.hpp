@@ -63,7 +63,8 @@ public:
 
 private:
     void pack_data(Slot &s, const std::vector<int> &live, std::vector<UINT> &offsets, std::vector<UINT> &sizes,
-                   std::vector<UINT> &depth_offsets, bool load_depth_projection);
+                   std::vector<UINT> &depth_offsets, std::vector<UINT> &scene_offsets, bool load_depth_projection,
+                   bool load_scene_lighting);
     void read_times(Slot &s);
 
     Pipeline &pipeline;

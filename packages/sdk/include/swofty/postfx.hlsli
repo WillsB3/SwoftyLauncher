@@ -58,6 +58,7 @@ cbuffer SwoftyPostFx : register(b0)
     uint swofty_data_size;
     float4 swofty_params[4];
     uint swofty_has_spray_exposure;
+    uint swofty_scene_lighting_offset;
 };
 
 Texture2D<float4> swofty_scene : register(t0);
@@ -76,6 +77,20 @@ Texture2D<float4> swofty_inputs[SWOFTY_INPUTS] : register(t2);
 // The bytes the addon's code gave this pass (swofty/postfx.hpp set_data); read with data_uint and the others.
 ByteAddressBuffer swofty_data : register(t10);
 ByteAddressBuffer swofty_spray_exposure : register(t11);
+Texture3D<float4> swofty_irradiance_volume : register(t12);
+StructuredBuffer<float> swofty_scene_exposure : register(t13);
+struct SwoftySkyLight { float3 direction; float diffuseScale; float3 colour; float shadowBias; float3 ambientColour; int cascades; int shadowFilterQuality; int shadowsEnabled; float billboardShadowLean; int padding0; float nightSpecularScale; float tanSunAngularRadius; int2 padding1; };
+struct SwoftyPointLight { float3 position; float range; float3 colour; float diffuseScale; uint geoLightGroupMask; uint3 padding; };
+struct SwoftySpotLight { uint geoLightGroupMask; uint useVideoForColour; uint shadowMapIndex; int iesIndex; float3 position; float range; float3 direction; float cosCutoff; float recipCosAngleRange; float recipRangeSqr; float cosFalloffFolded; float cosFalloff; float3 colour; float diffuseScale; float3 right; uint videoSRVIndex; float3 up; float theta; float3 boundingCentre; float boundingRadius; };
+StructuredBuffer<SwoftySkyLight> swofty_sky_lights : register(t14);
+StructuredBuffer<SwoftyPointLight> swofty_point_lights : register(t15);
+StructuredBuffer<SwoftySpotLight> swofty_spot_lights : register(t16);
+TextureCubeArray<float4> swofty_ibl_diffuse : register(t17);
+struct SwoftyIBLight { float3 position; float range; float3 obbOffset; uint group; float3 diffuseScale; uint textureIndexPriority; float3 specularScale; uint ignoreWhenUsingRadianceMap; float3 obbWorldToLocal0; float specularMinMipLevel; float3 obbWorldToLocal1; float rangeSq; float3 obbWorldToLocal2; uint padding1; float3 iblRotRow0; uint padding2; float3 iblRotRow1; uint padding3; float3 iblRotRow2; uint padding4; };
+StructuredBuffer<SwoftyIBLight> swofty_ibl_probes : register(t18);
+Texture2DArray<float> swofty_sky_shadow : register(t19);
+
+
 #endif
 #ifdef __spirv__
 [[vk::image_format("rgba16f")]] RWTexture2D<float4> swofty_output : register(u0);
@@ -320,6 +335,26 @@ float2 spray_exposure()
     return 0;
 #else
     return has_spray_exposure() ? asfloat(swofty_spray_exposure.Load2(0)) : 0;
+#endif
+}
+
+// Opt in with "scene_lighting": true. The submission-time source validity
+// bits are 1 irradiance + context, 2 exposure, 4 bound direct-light buffers, 8 diffuse cube-array probes, 16 near sky shadow slice.
+uint scene_lighting_valid()
+{
+#ifdef __spirv__
+    return 0;
+#else
+    return swofty_scene_lighting_offset ? swofty_data.Load(swofty_scene_lighting_offset) : 0;
+#endif
+}
+float4 scene_lighting_data(uint byte_offset)
+{
+#ifdef __spirv__
+    return 0;
+#else
+    return scene_lighting_valid() && byte_offset>=16 && byte_offset<=400 && (byte_offset&15u)==0
+        ? asfloat(swofty_data.Load4(swofty_scene_lighting_offset+byte_offset)) : 0;
 #endif
 }
 

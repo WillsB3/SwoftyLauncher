@@ -542,3 +542,27 @@ One eligible request for the target is enough. Release a request by calling with
 without an eligible request or an unrecognized draw leaves the stock effect active. The game
 continues simulating the particles.
 The recognizer covers the verified Steam 1.0.145 pipeline.
+
+
+### Native scene lighting (Steam)
+
+On the verified F1 25 Steam 1.0.145 renderer (depot 26566308), a pass can declare `"scene_lighting": true`.
+The input is associated in direct-queue submission order with a qualified primary
+forward draw and its tone-map draw. It is independent of any addon and only tracks the relevant
+resources when an addon pass or a compiled shader-catalog effect opts in. The core starts
+tracking at launch, even if a declared catalog effect is initially inactive, so changing shader
+configs during a session can use the same scene source. The source can be unavailable; do not
+sample an unavailable resource.
+
+`scene_lighting_valid()` returns a bit mask. Bit 0 supplies the irradiance volume and camera/grid
+context, bit 1 the game's scene exposure buffer, bit 2 the direct-light buffers, bit 3 the diffuse
+probe cube array and records, and bit 4 the near sky shadow slice. The underlying read-only shader
+resources are declared in `swofty/postfx.hlsli`. An implementation may use the grid when it covers
+the query point and the diffuse probes outside it. The exposure buffer's float index 1 is the
+current multiplier; do not apply it again to the already exposed scene picture.
+
+The source is intentionally unavailable on unrecognized layouts, mismatched cameras, unknown resource
+states or unsupported builds. Missing inputs are reported separately. Native TAA, DLSS upscaling,
+FSR 3 upscaling, XeSS upscaling and FSR 3 Frame Generation have been verified on this Steam build.
+The verification also covers replay transitions and native-TAA resource recreation. Other frame
+generation backends and game builds have not been verified.

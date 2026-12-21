@@ -129,7 +129,7 @@ bool GpuContext::make_root()
         return false;
     D3D12_DESCRIPTOR_RANGE ranges[3]{};
     ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
-    ranges[0].NumDescriptors = SPRAY_EXPOSURE_AT + 1;
+    ranges[0].NumDescriptors = TABLE - 1;
     ranges[0].OffsetInDescriptorsFromTableStart = 0;
     ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
     ranges[1].NumDescriptors = 1;

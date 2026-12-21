@@ -3,6 +3,7 @@
 #include "core/diagnostics/perf.hpp"
 #include "core/render/d3d12/hooking.hpp"
 #include "core/render/d3d12/depth_writer_probe.hpp"
+#include "core/render/d3d12/scene_lighting_probe.hpp"
 #include "core/render/d3d12/subscribers.hpp"
 
 #include <safetyhook.hpp>
@@ -22,7 +23,9 @@ std::array<std::recursive_mutex, 32> depth_submit_locks;
 template <class Submit>
 void submit_with_depth(ID3D12CommandQueue *queue, UINT count, ID3D12CommandList *const *lists, Submit submit)
 {
-    if (!depth_writer_active() || !depth_writer_has_events(count, lists)) {
+    const bool depth = depth_writer_active() && depth_writer_has_events(count, lists);
+    const bool lighting = scene_lighting::enabled() && scene_lighting::has_events(count, lists);
+    if (!depth && !lighting) {
         submit();
         return;
     }
@@ -30,7 +33,10 @@ void submit_with_depth(ID3D12CommandQueue *queue, UINT count, ID3D12CommandList 
     // queue always uses the same lock so its observation and submission agree.
     const auto key = std::hash<ID3D12CommandQueue *>{}(queue) >> 5;
     std::lock_guard lock(depth_submit_locks[key % depth_submit_locks.size()]);
-    depth_writer_submit(queue, count, lists);
+    if (depth)
+        depth_writer_submit(queue, count, lists);
+    if (lighting)
+        scene_lighting::submit(queue, count, lists);
     submit();
 }
 

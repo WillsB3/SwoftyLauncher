@@ -374,6 +374,11 @@ fn shader_effects_and_the_active_config_build_into_the_loader_plan() {
         )],
         true,
     );
+    let effect_path = store.addons_dir().join("t.look/fx/spark.effect.json");
+    let mut effect: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&effect_path).unwrap()).unwrap();
+    effect["passes"][0]["scene_lighting"] = true.into();
+    std::fs::write(effect_path, serde_json::to_vec(&effect).unwrap()).unwrap();
     let library = crate::content::shaders::catalog(&store).effects.len();
     assert!(library > 1);
     let built = build(&store, "default", &game).unwrap();
@@ -396,6 +401,9 @@ fn shader_effects_and_the_active_config_build_into_the_loader_plan() {
         (Some("t.look"), Some(1))
     );
     assert_eq!(spark["passes"][0]["dxil"], "shaders/fx/spark-00.dxil");
+    assert_eq!(spark["passes"][0]["scene_lighting"], true);
+    let vignette = list.iter().find(|e| e["id"] == "vignette").unwrap();
+    assert!(vignette["passes"][0].get("scene_lighting").is_none());
     assert!(read("shaders/fx/spark-00.dxil").starts_with(b"DXBC"));
     let active: serde_json::Value = serde_json::from_slice(&read("shaders/active.json")).unwrap();
     assert_eq!(active["name"], "Forced look");

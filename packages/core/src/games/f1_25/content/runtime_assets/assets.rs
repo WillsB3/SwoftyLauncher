@@ -48,6 +48,9 @@ pub struct PostFxPass {
     pub requires_data: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub depth_projection: bool,
+    /// Request the current primary scene's native illumination inputs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scene_lighting: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub spray_exposure: bool,
     pub addon_id: String,
