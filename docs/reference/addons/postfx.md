@@ -544,10 +544,10 @@ continues simulating the particles.
 The recognizer covers the verified Steam 1.0.145 pipeline.
 
 
-### Experimental native scene lighting
+### Native scene lighting (Steam)
 
-On the supported F1 25 Steam 1.0.145 renderer, a pass can declare `"scene_lighting": true`.
-The experimental input is associated in direct-queue submission order with a qualified primary
+On the verified F1 25 Steam 1.0.145 renderer (depot 26566308), a pass can declare `"scene_lighting": true`.
+The input is associated in direct-queue submission order with a qualified primary
 forward draw and its tone-map draw. It is independent of any addon and only tracks the relevant
 resources when an addon pass or a compiled shader-catalog effect opts in. The core starts
 tracking at launch, even if a declared catalog effect is initially inactive, so changing shader
@@ -562,6 +562,7 @@ the query point and the diffuse probes outside it. The exposure buffer's float i
 current multiplier; do not apply it again to the already exposed scene picture.
 
 The source is intentionally unavailable on unrecognized layouts, mismatched cameras, unknown resource
-states or unsupported builds. Missing inputs are reported separately. The current prototype needs
-in-game validation across frame generation, replays, runtime resource lifetimes and performance before
-this contract can be considered stable.
+states or unsupported builds. Missing inputs are reported separately. Native TAA, DLSS upscaling,
+FSR 3 upscaling, XeSS upscaling and FSR 3 Frame Generation have been verified on this Steam build.
+The verification also covers replay transitions and native-TAA resource recreation. Other frame
+generation backends and game builds have not been verified.
