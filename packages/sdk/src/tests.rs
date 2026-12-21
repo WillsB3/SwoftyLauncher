@@ -286,6 +286,10 @@ fn template_headers_match() {
         POSTFX_HEADER
     );
     assert_eq!(
+        include_str!("../../../templates/addon/native/include/swofty/postfx_vr.h"),
+        POSTFX_VR_HEADER
+    );
+    assert_eq!(
         include_str!("../../../templates/addon/native/include/swofty/ease.hpp"),
         EASE_HEADER
     );

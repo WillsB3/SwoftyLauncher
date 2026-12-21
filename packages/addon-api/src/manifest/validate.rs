@@ -10,7 +10,7 @@ use crate::manifest::kind::ExperimentalFeature;
 use crate::manifest::options::{Binds, OptionType};
 use crate::manifest::postfx::{
     POSTFX_FORMATS, POSTFX_INPUTS, POSTFX_OPTIONS, POSTFX_RESERVED, POSTFX_SKIPS, POSTFX_VIEWS, PassValue,
-    PostFx, PostFxTexture, is_identifier, placeholders, postfx_key_ok, texture_name_ok,
+    PostFx, PostFxTexture, PostFxVr, is_identifier, placeholders, postfx_key_ok, texture_name_ok,
 };
 use crate::manifest::shader::{Shader, Strength};
 use crate::manifest::{AddonManifest, SCHEMA_VERSION};
@@ -337,6 +337,30 @@ impl AddonManifest {
         for n in &p.inputs {
             if n != "original" && n != "previous" && !self.postfx_textures.iter().any(|t| &t.name == n) {
                 return Err(format!("input {n} names no postfx_textures entry"));
+            }
+        }
+        if let Some(vr) = p.vr {
+            if p.output.is_some()
+                || p.spray_exposure
+                || p.inputs.iter().any(|n| {
+                    !self
+                        .postfx_textures
+                        .iter()
+                        .any(|t| &t.name == n && t.file.is_some())
+                })
+            {
+                return Err(
+                    "VR passes must write the eye picture and may only read static image inputs".into(),
+                );
+            }
+            match vr {
+                PostFxVr::Screen if p.depth_projection => {
+                    return Err("VR screen passes cannot request scene depth projection".into());
+                }
+                PostFxVr::Scene if !p.depth_projection || !p.requires_data => {
+                    return Err("VR scene passes require depth_projection and requires_data".into());
+                }
+                _ => {}
             }
         }
         if let Some(n) = &p.output {

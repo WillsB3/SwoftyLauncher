@@ -8,6 +8,15 @@ namespace render::postfx {
 
 inline constexpr uint64_t PRESENT_GONE_MS = 1000;
 
+// In F1 25 VR the two eye pictures and the desktop picture share scene work across lists.
+// The mirror picture's list can open the backbuffer and HUD-less image without a tonemap marker.
+inline bool vr_mirror_picture(uint64_t now, uint64_t vr_at, bool fresh_target, bool leaves_target_open, bool hudless_open,
+                              bool has_depth, bool ui)
+{
+    return vr_at && now >= vr_at && now - vr_at < PRESENT_GONE_MS && fresh_target && leaves_target_open && hudless_open &&
+           has_depth && !ui;
+}
+
 // Whether no Present has reached the core's swapchain hooks for a second since the passes were made (started),
 // or since the last one.
 inline bool presents_gone(uint64_t now, uint64_t present_at, uint64_t started)

@@ -49,6 +49,8 @@ public:
     std::atomic<bool> fg_on{true};
     ULONGLONG started = 0, last_check = 0, live_at = 0, frame_at = 0;
     std::atomic<ULONGLONG> present_at{0};
+    std::atomic<ULONGLONG> vr_mirror_at{0}; // Last successful OpenVR submission.
+    bool vr_trace = false;
     FrameClock frame_clock;
     float frametime = 0;
     unsigned frame_count = 0, ran_total = 0;

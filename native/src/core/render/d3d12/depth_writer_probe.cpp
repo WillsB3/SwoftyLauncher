@@ -121,6 +121,8 @@ struct DepthGeneration {
     uint64_t clear_submit = 0;
     bool unknown = true;
     std::optional<Coefficients> projection;
+    std::vector<float> scene_snapshot;
+    uint64_t previous_clear = 0;
 
     void add(ID3D12CommandQueue *writer_queue, const Writes &writes, const WriteProjection &observed)
     {
@@ -137,6 +139,8 @@ struct DepthGeneration {
 Hooks hooks;
 std::atomic<bool> enabled = false;
 bool profile_hooks = false;
+bool trace_eye_scene = false;
+std::atomic<bool> capture_eye_camera{false};
 
 #define DEPTH_PROFILE(name)                                                                                                      \
     static const uint32_t profile_id = profile_hooks ? perf::probe("depth writer", name) : 0;                                    \
@@ -585,6 +589,28 @@ std::optional<Coefficients> read_projection(D3D12_GPU_VIRTUAL_ADDRESS cbv)
     return {};
 }
 
+// Diagnostic snapshot from the actual depth-writing scene CB, captured when its list is submitted.
+// Keep only a small prefix of the known g_scene buffer and never read a freed mapping later.
+void capture_eye_scene(D3D12_GPU_VIRTUAL_ADDRESS cbv, DepthGeneration &state)
+{
+    if ((!trace_eye_scene && !capture_eye_camera.load(std::memory_order_relaxed)) || !state.scene_snapshot.empty())
+        return;
+    constexpr SIZE_T bytes = 0x800;
+    for (const auto &[resource, region] : mappings) {
+        if (cbv < region.base)
+            continue;
+        const UINT64 offset = cbv - region.base;
+        if (offset > region.size || region.size - offset < bytes)
+            continue;
+        state.scene_snapshot.resize(bytes / sizeof(float));
+        SIZE_T read = 0;
+        if (!ReadProcessMemory(GetCurrentProcess(), region.bytes + offset, state.scene_snapshot.data(), bytes, &read) ||
+            read != bytes)
+            state.scene_snapshot.clear();
+        return;
+    }
+}
+
 void record_draw(ID3D12GraphicsCommandList *list, ID3D12CommandSignature *indirect = nullptr)
 {
     DEPTH_PROFILE("draw binding capture");
@@ -827,7 +853,9 @@ void depth_writer_submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandLis
             }
             auto &state = generations[event.depth];
             if (event.kind == EventKind::clear) {
+                const auto previous = state.queue == queue && !state.unknown && state.projection ? state.clear_submit : 0;
                 state = {queue, batch, false, {}};
+                state.previous_clear = previous;
             } else if (event.kind == EventKind::writes) {
                 const auto &w = event.writes;
                 WriteProjection observed;
@@ -836,9 +864,10 @@ void depth_writer_submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandLis
                     thread_local CbvSlotCache cache;
                     const auto *slot = cache.lookup(at);
                     const auto address = slot ? slot->load(std::memory_order_relaxed) : 0;
-                    if (address)
+                    if (address) {
                         observed.add(sample(address));
-                    else
+                        capture_eye_scene(address, state);
+                    } else
                         ++unknown_cbv;
                 };
                 if (w.first)
@@ -877,6 +906,92 @@ void depth_writer_submit(ID3D12CommandQueue *queue, UINT count, ID3D12CommandLis
     }
 }
 
+void depth_writer_trace_eye(ID3D12CommandQueue *queue, ID3D12Resource *depth, int eye, uint64_t submission, bool copy)
+{
+    if (!trace_eye_scene)
+        return;
+    std::lock_guard lock(mutex);
+    auto it = generations.find(depth);
+    const bool valid =
+        it != generations.end() && it->second.queue == queue && !it->second.unknown && it->second.projection.has_value();
+    swofty::log("[vr-depth-generation] n=%llu eye=%d resource=%p known=%d clear=%llu phase=%s",
+                static_cast<unsigned long long>(submission), eye, static_cast<void *>(depth), valid,
+                valid ? static_cast<unsigned long long>(it->second.clear_submit) : 0ull, copy ? "copy" : "ready");
+    if (!valid)
+        return;
+    static unsigned captured[2][2]{};
+    if (eye < 0 || eye > 1 || captured[copy][eye] >= 3 || it->second.scene_snapshot.empty())
+        return;
+    ++captured[copy][eye];
+    const auto &values = it->second.scene_snapshot;
+    for (size_t i = 0; i + 16 <= values.size(); i += 16) {
+        const auto *p = values.data() + i;
+        swofty::log("[vr-depth-camera] eye=%d n=%llu phase=%s offset=%zu values=%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,"
+                    "%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g",
+                    eye, static_cast<unsigned long long>(submission), copy ? "copy" : "ready", i * sizeof(float), p[0], p[1],
+                    p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
+    }
+}
+
+bool depth_writer_eye_camera(ID3D12CommandQueue *queue, ID3D12Resource *depth, ID3D12Resource *snapshot, DepthEyeCamera &camera,
+                             bool &copied)
+{
+    std::lock_guard lock(mutex);
+    const auto it = generations.find(depth);
+    const auto reject = [&](const char *reason) {
+        if (trace_eye_scene)
+            swofty::log("[vr-depth-camera-reject] resource=%p clear=%llu reason=%s", static_cast<void *>(depth),
+                        it == generations.end() ? 0ull : static_cast<unsigned long long>(it->second.clear_submit), reason);
+        return false;
+    };
+    copied = false;
+    if (it == generations.end() || it->second.queue != queue || it->second.unknown)
+        return reject(it == generations.end() ? "missing-generation" : it->second.queue != queue ? "queue" : "unknown-writer");
+    const DepthGeneration *selected = &it->second;
+    // The next eye can clear the live buffer before the previous eye's colour
+    // copy finishes. Only accept the saved depth of the immediately preceding
+    // proven generation, before any writes to the new generation.
+    if (!selected->projection && snapshot && selected->previous_clear) {
+        const auto saved = copies.find(snapshot);
+        if (saved != copies.end() && saved->second.queue == queue && !saved->second.unknown &&
+            saved->second.clear_submit == selected->previous_clear && saved->second.projection) {
+            selected = &saved->second;
+            copied = true;
+        }
+    }
+    const auto &state = *selected;
+    if (!state.projection || state.scene_snapshot.size() < 640 / sizeof(float))
+        return reject(!state.projection ? "missing-projection" : "missing-camera");
+    const auto &scene = state.scene_snapshot;
+    std::copy_n(scene.data() + 448 / sizeof(float), 16, camera.world_to_camera.begin());
+    std::copy_n(scene.data() + 512 / sizeof(float), 16, camera.camera_to_world.begin());
+    std::copy_n(scene.data() + 576 / sizeof(float), 16, camera.projection.begin());
+    for (const auto *matrix : {&camera.world_to_camera, &camera.camera_to_world, &camera.projection})
+        if (!std::all_of(matrix->begin(), matrix->end(), [](float value) { return std::isfinite(value); }))
+            return reject("non-finite");
+    const auto &p = camera.projection;
+    if (!(p[0] > 0 && p[5] > 0 && p[11] == -1 && p[14] > 0 && p[15] == 0) ||
+        Coefficients{p[10], p[11], p[14], p[15]} != *state.projection)
+        return reject("projection");
+    auto &view = camera.world_to_camera;
+    auto &inverse = camera.camera_to_world;
+    for (const auto *matrix : {&view, &inverse})
+        if ((*matrix)[3] != 0 || (*matrix)[7] != 0 || (*matrix)[11] != 0 || std::abs((*matrix)[15] - 1) > .00001f)
+            return reject("affine");
+    for (unsigned row = 0; row < 4; ++row) {
+        for (unsigned col = 0; col < 4; ++col) {
+            double value = 0;
+            for (unsigned k = 0; k < 4; ++k)
+                value += double(view[row * 4 + k]) * inverse[k * 4 + col];
+            if (std::abs(value - double(row == col)) > .005)
+                return reject("inverse");
+        }
+    }
+    view[15] = inverse[15] = 1;
+    camera.generation = state.clear_submit;
+    return true;
+}
+
 void depth_writer_reset(ID3D12GraphicsCommandList *list)
 {
     DEPTH_PROFILE("list reset");
@@ -894,6 +1009,8 @@ static bool install_depth_writer_probe(DepthResourceFilter filter)
 {
     char profile[8] = {};
     profile_hooks = GetEnvironmentVariableA("SWOFTY_DEPTH_WRITER_PROFILE", profile, sizeof profile) && profile[0] == '1';
+    trace_eye_scene = (GetEnvironmentVariableA("SWOFTY_VR_FILM_DEPTH_TRACE", profile, sizeof profile) && profile[0] == '1') ||
+                      (GetEnvironmentVariableA("SWOFTY_VR_FILM", profile, sizeof profile) && profile[0] == '1');
     ID3D12Device *device = probe_device();
     if (!device)
         return false;
@@ -955,5 +1072,7 @@ bool arm_depth_writer_probe(DepthResourceFilter filter)
     std::call_once(arm, [filter] { install_depth_writer_probe(filter); });
     return enabled.load(std::memory_order_acquire);
 }
+
+void depth_writer_capture_eye_camera() { capture_eye_camera.store(true, std::memory_order_relaxed); }
 
 }

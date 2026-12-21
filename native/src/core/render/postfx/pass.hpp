@@ -31,6 +31,8 @@ struct LiveOption {
     std::string option;
 };
 
+enum class VrPass { none, screen, scene };
+
 struct RenderPass {
     std::string addon, addon_id, name, shader, enabled;
     std::vector<uint8_t> dxil;
@@ -45,6 +47,7 @@ struct RenderPass {
     ID3D12PipelineState *pso = nullptr;
     bool off = false, on = true, ruled_off = false, requires_data = false, depth_projection = false;
     bool spray_exposure = false;
+    VrPass vr = VrPass::none;
     const char *why = nullptr;
     double ms_sum = 0, ms_peak = 0;
     unsigned ms_frames = 0, over = 0;

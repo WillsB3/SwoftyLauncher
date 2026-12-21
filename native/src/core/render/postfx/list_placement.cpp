@@ -391,7 +391,18 @@ void ListPlacement::on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *co
             }
             if (m.slot >= 0 && signals < FRAMES)
                 signal[signals++] = m.slot;
-            pipeline.report.trace.picture |= m.tonemap;
+            const bool mirror_picture =
+                !m.tonemap &&
+                postfx::vr_mirror_picture(GetTickCount64(), pipeline.vr_mirror_at.load(), m.drew && m.drew == m.target,
+                                          m.state == D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                          m.hudless && m.hudless_state == D3D12_RESOURCE_STATE_UNORDERED_ACCESS &&
+                                              m.hudless_state_whole && !m.multiple_hudless,
+                                          m.depth != nullptr, m.ui);
+            const bool scene_picture = m.tonemap || mirror_picture;
+            if (mirror_picture && pipeline.vr_trace)
+                swofty::log("[vr-mirror-picture] f=%u back=%p list=%p", pipeline.frame_count, static_cast<void *>(m.target),
+                            static_cast<void *>(gl));
+            pipeline.report.trace.picture |= scene_picture;
             if (m.tonemap && !diag_done) {
                 log_diag(reinterpret_cast<ID3D12GraphicsCommandList *>(lists[i]), m);
                 diag_done = true;
@@ -413,9 +424,9 @@ void ListPlacement::on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *co
                 }
             }
             picture.invalidate(m.target, m.first_hudless, m.hudless, m.multiple_hudless);
-            if (m.target && !m.tonemap)
+            if (m.target && !scene_picture)
                 back_use(m.target).place.moved(m.state == D3D12_RESOURCE_STATE_RENDER_TARGET);
-            if (m.tonemap && m.slot < 0 && split == n && !hud_read.read_in(pipeline.frame_count) && !pipeline.killed_now() &&
+            if (scene_picture && m.slot < 0 && split == n && !hud_read.read_in(pipeline.frame_count) && !pipeline.killed_now() &&
                 !pipeline.config.passes.empty()) {
                 if (m.ui) {
                     pipeline.report.stats.ui_together++;
@@ -472,7 +483,10 @@ void ListPlacement::on_exec(ID3D12CommandQueue *q, UINT n, ID3D12CommandList *co
             if (order_left && m.target && !m.order.empty()) {
                 order_left--;
                 swofty::log("[postfx] order: list %p of %u in this submission%s:%s%s", static_cast<void *>(lists[i]), n,
-                            m.tonemap ? " (picture)" : "", m.order.c_str(),
+                            mirror_picture ? " (VR mirror picture)"
+                            : m.tonemap    ? " (picture)"
+                                           : "",
+                            m.order.c_str(),
                             split != i ? ""
                             : before   ? " [BETWEEN before this list]"
                                        : " [BETWEEN after this list]");
