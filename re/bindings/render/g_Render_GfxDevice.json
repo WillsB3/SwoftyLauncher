@@ -1,0 +1,81 @@
+{
+ "schema": 1,
+ "name": "g_Render_GfxDevice",
+ "table": "globals",
+ "author": "WillsB3",
+ "row": {
+  "addr": "0x14618caa8",
+  "type": "void *",
+  "level": "L2",
+  "subsystem": "render",
+  "evidence": "decomp:re/decomp/1439ff780.c;xref:0x1439ff791",
+  "notes": "Pointer to the graphics device used by command-context Begin. The device provides the currently selected GPU and command list state."
+ },
+ "signature": {
+  "id": "render.gfx_device",
+  "section": ".xtls",
+  "pattern": "48 89 D0 48 89 CE C6 41 58 01 48 8B 0D",
+  "match": "0x1439ff787",
+  "anchor": "0xd",
+  "resolve": {
+   "kind": "riprel",
+   "insn": "0xa",
+   "len": 7
+  },
+  "target": "0x14618caa8",
+  "kind": "data",
+  "names": [
+   "g_Render_GfxDevice"
+  ],
+  "verified": [
+   {
+    "build": "d873a1c8d2044cef",
+    "date": "2026-12-20",
+    "by": "WillsB3",
+    "how": "static"
+   }
+  ],
+  "used_by": []
+ },
+ "verify": [],
+ "proofs": [
+  {
+   "by": "WillsB3",
+   "date": "2026-12-20",
+   "tool": "binding.py verify",
+   "exe": {
+    "sha256": "d873a1c8d2044cef2fd76c99c9d5a97649c5b815d055540995105f46619865ae",
+    "size": 408063872,
+    "pe_timestamp": 1789118616
+   },
+   "result": {
+    "result": "resolved",
+    "method": "scan",
+    "matches": 1,
+    "match": "0x1439ff787",
+    "target": "0x14618caa8"
+   },
+   "sigcheck": "passed",
+   "digest": "049ab0536fb04306fcca75083da0a7ecf9236a1a35bcd30bd99bfdbf9ab27ba6"
+  },
+  {
+   "by": "WillsB3",
+   "date": "2026-12-20",
+   "tool": "binding.py verify",
+   "exe": {
+    "sha256": "46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389",
+    "size": 391613312,
+    "pe_timestamp": 1794312636
+   },
+   "result": {
+    "result": "resolved",
+    "method": "scan",
+    "matches": 1,
+    "match": "0x143a01d57",
+    "target": "0x14618eaa8"
+   },
+   "sigcheck": "skipped (not the KB build)",
+   "digest": "52be3aeef443b5b55bb1cdf51ee382319343261a19d01cf4048d39da6bf9c5f1"
+  }
+ ]
+}

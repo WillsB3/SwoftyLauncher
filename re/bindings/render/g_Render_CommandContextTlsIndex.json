@@ -1,0 +1,81 @@
+{
+ "schema": 1,
+ "name": "g_Render_CommandContextTlsIndex",
+ "table": "globals",
+ "author": "WillsB3",
+ "row": {
+  "addr": "0x14618c688",
+  "type": "uint32_t",
+  "level": "L2",
+  "subsystem": "render",
+  "evidence": "decomp:re/decomp/1439ff780.c;decomp:re/decomp/143a00140.c;xref:0x1439ff803",
+  "notes": "Win32 TLS index for the command recording context. Begin publishes context+0x1700 through TlsSetValue; End clears the same slot."
+ },
+ "signature": {
+  "id": "render.command_context_tls_index",
+  "section": ".xtls",
+  "pattern": "E8 ?? ?? ?? ?? FF 86 F4 16 00 00 8B 0D",
+  "match": "0x1439ff7f8",
+  "anchor": "0xd",
+  "resolve": {
+   "kind": "riprel",
+   "insn": "0xb",
+   "len": 6
+  },
+  "target": "0x14618c688",
+  "kind": "data",
+  "names": [
+   "g_Render_CommandContextTlsIndex"
+  ],
+  "verified": [
+   {
+    "build": "d873a1c8d2044cef",
+    "date": "2026-12-20",
+    "by": "WillsB3",
+    "how": "static"
+   }
+  ],
+  "used_by": []
+ },
+ "verify": [],
+ "proofs": [
+  {
+   "by": "WillsB3",
+   "date": "2026-12-20",
+   "tool": "binding.py verify",
+   "exe": {
+    "sha256": "d873a1c8d2044cef2fd76c99c9d5a97649c5b815d055540995105f46619865ae",
+    "size": 408063872,
+    "pe_timestamp": 1789118616
+   },
+   "result": {
+    "result": "resolved",
+    "method": "scan",
+    "matches": 1,
+    "match": "0x1439ff7f8",
+    "target": "0x14618c688"
+   },
+   "sigcheck": "passed",
+   "digest": "9573fba9a3eae5e74f7d011c09615ba2e0dc6ebd973bc9768a8ea5ca6b2b09fb"
+  },
+  {
+   "by": "WillsB3",
+   "date": "2026-12-20",
+   "tool": "binding.py verify",
+   "exe": {
+    "sha256": "46009bd31f49d93a92d73cbd0b66131d2b37964a92da7293168d3c3a872d9389",
+    "size": 391613312,
+    "pe_timestamp": 1794312636
+   },
+   "result": {
+    "result": "resolved",
+    "method": "scan",
+    "matches": 1,
+    "match": "0x143a01dc8",
+    "target": "0x14618e688"
+   },
+   "sigcheck": "skipped (not the KB build)",
+   "digest": "d62e3c322bb35e88f487168e79969fb0e50c8c8bfbab2ef431d556b9be64ba75"
+  }
+ ]
+}
