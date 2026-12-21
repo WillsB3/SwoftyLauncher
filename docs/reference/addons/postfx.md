@@ -549,7 +549,10 @@ The recognizer covers the verified Steam 1.0.145 pipeline.
 On the supported F1 25 Steam 1.0.145 renderer, a pass can declare `"scene_lighting": true`.
 The experimental input is associated in direct-queue submission order with a qualified primary
 forward draw and its tone-map draw. It is independent of any addon and only tracks the relevant
-resources when a pass opts in. The source can be unavailable; do not sample an unavailable resource.
+resources when an addon pass or a compiled shader-catalog effect opts in. The core starts
+tracking at launch, even if a declared catalog effect is initially inactive, so changing shader
+configs during a session can use the same scene source. The source can be unavailable; do not
+sample an unavailable resource.
 
 `scene_lighting_valid()` returns a bit mask. Bit 0 supplies the irradiance volume and camera/grid
 context, bit 1 the game's scene exposure buffer, bit 2 the direct-light buffers, bit 3 the diffuse

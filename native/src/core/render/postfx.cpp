@@ -421,8 +421,9 @@ void Pipeline::setup()
     const bool declared_spray =
         std::any_of(config.passes.begin(), config.passes.end(), [](const auto &pass) { return pass.spray_exposure; });
     live_spray_readback::init(declared_spray);
-    const bool lighting_requested = std::any_of(config.passes.begin(), config.passes.end(),
-                                                [](const RenderPass &pass) { return pass.scene_lighting && !pass.off; });
+    const bool lighting_requested =
+        std::any_of(config.passes.begin(), config.passes.end(), [](const RenderPass &pass) { return pass.scene_lighting; }) ||
+        declares_scene_lighting(config.effects);
     const bool lighting_build = lighting_requested && runtime::running_build() == runtime::build_proof::Build::steam_1_0_145;
     if (lighting_build)
         d3d12::scene_lighting::setup();

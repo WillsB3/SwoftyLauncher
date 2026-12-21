@@ -826,7 +826,7 @@ int main()
                    {"name":"dirt","format":"rgba8","file":"shaders/tex/ambient_light-dirt.tex"}],
        "passes":[{"name":"bright","dxil":"shaders/fx/ambient_light-00.dxil","inputs":[],"output":"half","threads":[8,8],"budget_ms":1.5},
                  {"name":"apply","dxil":"shaders/fx/ambient_light-01.dxil","inputs":["half","adapt","dirt","original","previous"],
-                  "output":"","spray_exposure":true}]},
+                  "output":"","spray_exposure":true,"scene_lighting":true}]},
       {"id":"grain","name":"Grain","slots":2,"textures":[],
        "passes":[{"name":"grain","dxil":"shaders/fx/grain-00.dxil","inputs":[],"output":""}]},
       {"id":"bad_input","slots":1,"passes":[{"name":"a","dxil":"x.dxil","inputs":["nothing"]}]},
@@ -850,6 +850,9 @@ int main()
     CHECK(effects[0].textures[0].mips == 1 && !(chained[0].textures[0] == effects[0].textures[0]));
     CHECK(effects[0].passes[1].inputs.size() == 5 && effects[0].passes[1].threads[0] == 8);
     CHECK(!effects[0].passes[0].spray_exposure && effects[0].passes[1].spray_exposure);
+    CHECK(!effects[0].passes[0].scene_lighting && effects[0].passes[1].scene_lighting);
+    CHECK(declares_scene_lighting(effects));
+    CHECK(!declares_scene_lighting({}) && !declares_scene_lighting({effects[1]}));
     CHECK(parse_effects("not json").empty() && parse_effects("{}").empty());
 
     ActiveSpec act;

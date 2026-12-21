@@ -2,6 +2,7 @@
 #include "core/render/postfx/texture_logic.hpp"
 #include "core/runtime/json.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -58,6 +59,15 @@ struct EffectDecl {
     std::vector<TexDecl> textures;
     std::vector<PassDecl> passes;
 };
+
+// A config can activate any compiled catalog effect without restarting the game.
+// Its scene source must therefore be tracked from resource creation onwards.
+inline bool declares_scene_lighting(const std::vector<EffectDecl> &effects)
+{
+    return std::any_of(effects.begin(), effects.end(), [](const EffectDecl &effect) {
+        return std::any_of(effect.passes.begin(), effect.passes.end(), [](const PassDecl &pass) { return pass.scene_lighting; });
+    });
+}
 
 // The effects of swofty/shaders/effects.json by id; an entry without an id or without passes is left out.
 inline std::vector<EffectDecl> parse_effects(const std::string &text)

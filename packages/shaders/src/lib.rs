@@ -142,6 +142,8 @@ pub struct PassDecl {
     pub requires_data: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub spray_exposure: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scene_lighting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
