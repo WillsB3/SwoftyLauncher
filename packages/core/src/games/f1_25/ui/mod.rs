@@ -62,6 +62,7 @@ pub const FLOW: &str = "flow_options";
 pub const ANCHOR: &str = "settings_container";
 const OPTIONS_FLOW: &str = "options_flow";
 const FE_HOME: &str = "eaid://ui_package/screens/fe_home.ui";
+pub const PAUSE_ERPS: &[&str] = &["flow_pause.erp", "screens/pause.erp", "flow_options.erp"];
 const FE_CAREER: &str = "eaid://ui_package/screens/fe_career.ui";
 const CONTAINER: &str = "eaid://ui_package/screens/settings_container.ui";
 const ROUTES: &str = "eaid://ui_package/routes/routes_frontend_general.uir";
@@ -165,12 +166,20 @@ pub fn build(
     )?;
     let flow = pages::entries(&settings.addons, &settings.maps, &settings.mods);
     let mut built = pages::build_all(&src, &TILES, &flow)?;
+    let session = pages::session_entries(&flow);
+    if !session.is_empty() {
+        let session_built =
+            pages::build_with_homes(&src, &TILES, &session, &pages::session_home_plan(session.len()))?;
+        built.order.extend(session_built.order);
+        built.view_models.extend(session_built.view_models);
+    }
     let generated = options_pages(settings, &src, &flow, &mut built)?;
     let (setups, setup_lines) = career_setups(input, &src, &flow, &mut built)?;
     let resume = resume_screen(settings, input, &src, &mut built)?;
     let routing = Routing::of(settings, &built, &generated, &setups)?;
     let mut problems = screen_problems(&built)?;
-    let targets = Targets::of(&flow, &setups, resume.as_ref());
+    let mut targets = Targets::of(&flow, &setups, resume.as_ref());
+    targets.add_session(&session);
     let mfd_rows = mfd_rows(settings);
     let page_rows = page_rows(settings);
     let pit = pit_info_on(settings);
@@ -220,6 +229,21 @@ pub fn build(
     write_playercard(&erp(home_rows::PLAYERCARD_ARCHIVE), archives)?;
 
     let mut build = MenuBuild::default();
+    if !session.is_empty() {
+        for rel in PAUSE_ERPS {
+            let (src, dst) = erp(rel);
+            archives::write_erp(
+                &src,
+                &dst,
+                vec![(patch::PAUSE_UI, Box::new(patch::pause_menu))],
+                archives,
+            )?;
+            build.erps.insert(ui_file(rel), dst);
+        }
+        build
+            .lines
+            .push("ui: pause menu exposes opted-in live addon settings".to_owned());
+    }
     build
         .lines
         .push("ui: the player card strip hides while the main menu is up".to_owned());
@@ -280,6 +304,11 @@ pub fn build(
         build
             .strings
             .push((patch::FRIENDS_TAB_LABEL.into(), patch::FRIENDS_TAB_TEXT.into()));
+    }
+    if !session.is_empty() {
+        build
+            .strings
+            .push((patch::PAUSE_LABEL.into(), "Addon Settings".into()));
     }
     register(out, &mut build, &eras, hubs, &built)?;
     Ok(build)

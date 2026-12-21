@@ -91,6 +91,26 @@ pub fn entries<'a>(
     by_folder(out)
 }
 
+/// The pause menu shows only enabled addons and opted-in native options. Keep their
+/// original option indices and commands, so both menus address the same settings.
+pub fn session_entries<'a>(flow: &[Entry<'a>]) -> Vec<Entry<'a>> {
+    flow.iter()
+        .filter(|e| e.kind == Kind::Addon)
+        .filter_map(|e| {
+            let mut entry = e.clone();
+            entry
+                .options
+                .retain(|o| o.o.in_session && o.o.binds == crate::manifest::Binds::Native && !o.o.hidden);
+            if entry.options.is_empty() {
+                return None;
+            }
+            entry.screen = entry.screen.replacen("swofty_addon_", "swofty_addon_session_", 1);
+            entry.maps.clear();
+            Some(entry)
+        })
+        .collect()
+}
+
 /// The rows of entries that are in no folder: addons, track packages and mods. A launcher folder of
 /// the same name, as the Tracks category's, takes them in.
 pub(super) const LOOSE_ADDONS: &str = "Addons";

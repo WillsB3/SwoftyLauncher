@@ -77,6 +77,9 @@ pub struct AddonOption {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<f64>,
     pub binds: Binds,
+    /// May be changed from the pause menu while a session is active.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_session: bool,
     /// Kept off the addon's ADDON SETTINGS page in game, such as a developer option or one only a career setup
     /// page or hub tab shows.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

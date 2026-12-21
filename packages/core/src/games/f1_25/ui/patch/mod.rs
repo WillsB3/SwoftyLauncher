@@ -2,6 +2,7 @@ mod f1_world;
 mod home;
 mod leaderboard;
 mod messages;
+mod pause;
 mod persistent;
 mod resume;
 mod routes;
@@ -19,10 +20,12 @@ pub use f1_world::{
 pub use home::{OFFLINE_TEXT, OFFLINE_TEXT_PATH, Popup, fe_home, hide_panel, offline_panel, popup_seen};
 pub use leaderboard::{FRIENDS_TAB_LABEL, FRIENDS_TAB_TEXT, leaderboard_glyphs};
 pub use messages::{CONFIRM_ID, MESSAGE_ID, TOAST_PREFIX, TOAST_SECONDS, hud_messages, messages};
+pub use pause::{PAUSE_LABEL, PAUSE_UI, pause_menu};
 pub use persistent::persistent_gate;
 pub use resume::{ENTRY_GROUPS, RESUME_CONTINUE_SCREEN, ResumeRoutes, resume_route_group, resume_routes};
 pub use routes::{
     RouteClone, anchor_routes, clone_route_groups, has_route, route_groups, routes, screen_route_groups,
+    session_menu_route, session_route_groups,
 };
 pub use screens::{flow_entries, regions, ui_data};
 pub use setup::{DRIVER_CAREER, Placed, SETUP_ENTRY_SOURCE, SetupRoutes, setup_route_groups, setup_routes};
@@ -34,6 +37,7 @@ pub use tooltips::{PROMPT_LABEL, tooltips};
 
 pub const ACTION: &str = "Menu Right Stick Click";
 pub const MOD_MENU: &str = "mod_menu";
+pub const SESSION_MENU: &str = "swofty_session_menu";
 pub const MOD_MENU_OFFLINE: &str = "mod_menu_offline";
 pub const OFFLINE_PROMPT: &str = "to open settings";
 const ONCE_ATTR: &str = "swofty_once";

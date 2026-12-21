@@ -181,12 +181,25 @@ pub(super) fn route_group(name: &str, routes: Vec<Node>) -> Node {
 /// opens its home screen again. `back` on the first home screen leaves for the game's home menu, and on
 /// a later one opens the home screen before it.
 pub fn route_groups(homes: &[HomePage], pages: &[(String, String, String)]) -> Vec<Node> {
+    route_groups_returning(homes, pages, "frontend_flow", "fe_home")
+}
+
+pub fn session_route_groups(homes: &[HomePage], pages: &[(String, String, String)]) -> Vec<Node> {
+    route_groups_returning(homes, pages, "pause_flow", "pause")
+}
+
+fn route_groups_returning(
+    homes: &[HomePage],
+    pages: &[(String, String, String)],
+    back_flow: &str,
+    back_screen: &str,
+) -> Vec<Node> {
     let mut groups = Vec::new();
     for h in homes {
         let mut r = screen_routes(&h.screen);
         r.push(match &h.prev {
             Some(prev) => subpage_route("back", &h.screen, prev, 2),
-            None => migrate_route("back", &h.screen, "frontend_flow", "fe_home"),
+            None => migrate_route("back", &h.screen, back_flow, back_screen),
         });
         if let Some(next) = &h.next {
             r.push(subpage_route(NEXT_PAGE, &h.screen, next, 1));
@@ -239,6 +252,26 @@ pub fn anchor_routes(data: &[u8], screens: &[(String, String, String)]) -> Resul
                 routes.push(subpage_route(&id, anchor, s, 1));
             }
         }
+        Ok(())
+    })
+}
+
+pub fn session_menu_route(data: &[u8]) -> Result<Vec<u8>> {
+    edit(data, |p| {
+        let gs = root_obj(p)?.at_mut("RouteGroupings")?.a_mut()?;
+        let pause = gs
+            .iter_mut()
+            .find(|g| id_of(g) == Some("pause"))
+            .ok_or_else(|| err("the routes have no pause grouping"))?;
+        let routes = pause.o_mut()?.at_mut("Routes")?.a_mut()?;
+        routes.push(migrate_route_with(
+            super::SESSION_MENU,
+            "pause",
+            "options_flow",
+            crate::ui::pages::SESSION_HOME,
+            ("open", ""),
+            1,
+        ));
         Ok(())
     })
 }

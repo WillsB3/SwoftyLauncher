@@ -1,4 +1,5 @@
 #include <windows.h>
+#include <safetyhook.hpp>
 
 #include <swofty/game.hpp>
 #include <swofty/mem.hpp>
@@ -15,6 +16,8 @@
 #include "core/frontend/ui_vm.hpp"
 #include "core/frontend/vm_path.hpp"
 #include "core/frontend/vm_string.hpp"
+#include "core/runtime/build.hpp"
+#include "core/runtime/hook_errors.hpp"
 
 namespace swofty::ui {
 
@@ -63,6 +66,35 @@ const Target T_VTABLES{"FrontendTransitionViewModel vtable stores",
                        "00 00 00 49 89 D8 E8 ?? ?? ?? ?? 80 8B 5C 02 00 00 02 C5 F8 11 B3 80 02 00 00 C5 F8 11 B3 70 02 "
                        "00 00 C5 F8 11 B3 90 02 00 00 48 8D 05 ?? ?? ?? ?? 48 89 03",
                        0x149b53e};
+// Steam 1.0.145: the stock pause VM has populated options and restored its stock
+// selection just before it publishes options_list_rebuilt. Append at this point
+// so the normal F1TS list spawns, scrolls and focuses the extra row itself.
+// Both the native selection-change callback and select_pressed check index against
+// the stock vector size before looking up an enum. Our UI routes that extra index.
+const runtime::Sig S_PAUSE_ROWS{"pause options before list publication",
+                                "4D 85 E4 0F 95 85 C8 10 00 00 C7 44 24 50 04 00 00 00 C7 44 24 58 00 00 00 00 "
+                                "48 C7 44 24 60 00 00 00 00 48 8D 15 ?? ?? ?? ?? 4C 8D 44 24 50 48 89 E9 45 31 C9 E8",
+                                0x2bc284a,
+                                runtime::Sig::addr,
+                                0,
+                                10};
+const runtime::Sig S_PAUSE_CHILD{
+    "Vm_GetOrCreate_ChildNode",
+    "41 56 56 57 55 53 48 83 EC 30 48 89 CB 48 8B 0A 48 85 C9 74 59 4C 89 C6 48 89 D7 41 8B 28 48 8B "
+    "01 FF 50 28 84 C0 74 0D",
+    0x42b2bf0};
+constexpr runtime::build_proof::Proof PAUSE_LIST_LAYOUT{
+    "the pause VM options holder (+0x1088) and list/vector (+0x410/+0x3f0/+0x3f8)",
+    runtime::build_proof::bit(runtime::build_proof::Build::steam_1_0_145)};
+constexpr runtime::build_proof::Gate PAUSE_LIST_GATE{"pause addon settings", &PAUSE_LIST_LAYOUT};
+constexpr char PAUSE_ROW[] = "swofty_session_settings";
+constexpr char PAUSE_TEMPLATE[] = "pause_options_button";
+constexpr char PAUSE_LABEL[] = "lng_swofty_pause_addon_settings";
+using Child_t = void **(void *registry, void *parent, const uint32_t *hash);
+static Child_t *pause_child = nullptr;
+static Child_t *pause_list_child = nullptr;
+static safetyhook::MidHook pause_hook;
+
 constexpr size_t HELPER_LEA = 0x00, HANDLE_LEA = 0x1b, TRANSITION_LEA = 0xad;
 constexpr size_t VM_SIZE = 0x300, VT_SLOTS = 18;
 
@@ -88,6 +120,8 @@ public:
     bool init(uintptr_t module_base, const std::wstring &swofty_dir);
     bool ready() const { return is_ready; }
     bool attach(const std::string &screen);
+    void setup_pause_options(const std::wstring &swofty_dir);
+    void append_pause_option(uintptr_t vm) const;
     void add_factory(const char *screen_prefix, swofty::ui::Factory factory) { factories.push_back({screen_prefix, factory}); }
     bool set(const ViewModel &model, const char *prop, int type, const void *value) const;
     bool set_path(const std::string &path, int type, const void *value) const;
@@ -366,6 +400,61 @@ void *VmHost::message_system() const
     return reinterpret_cast<Getter_t *>(vt[0x58 / 8])(sys);
 }
 
+void VmHost::append_pause_option(uintptr_t vm) const
+{
+    uintptr_t data = 0, list = 0, begin = 0, end = 0;
+    if (!swofty::mem::read(vm + 0x1088, data) || !data || !swofty::mem::read(data + 0x410, list) || !list ||
+        !swofty::mem::read(data + 0x3f0, begin) || !swofty::mem::read(data + 0x3f8, end) || !begin || end <= begin ||
+        (end - begin) % 16 || (end - begin) / 16 > 24)
+        return;
+
+    void *reg = *g_Vm_Registry;
+    if (!reg)
+        return;
+    const uint32_t row_hash = djb2(PAUSE_ROW);
+    void **handle = pause_child(reg, reinterpret_cast<void *>(list + 8), &row_hash);
+    uintptr_t row = 0;
+    if (handle == reinterpret_cast<void **>(swofty::api->resolve("k_Vm_EmptyNodeHandle")) || !swofty::mem::read(handle, row) ||
+        !row) {
+        swofty::log("[ui] pause options: child creation returned no row");
+        return;
+    }
+    void *parent = reinterpret_cast<void *>(row + 8);
+    const uint32_t children_hash = djb2("children");
+    pause_list_child(reg, parent, &children_hash);
+    const int32_t index = int32_t((end - begin) / 16);
+    write(reg, parent, "context_path", 0, PAUSE_ROW);
+    write(reg, parent, "type", 0, PAUSE_TEMPLATE);
+    write(reg, parent, "index", 2, &index);
+    write(reg, parent, "label", 0, PAUSE_LABEL);
+    // F1TS reads spawnable before creating the tile. Publish it last, as the row is now complete.
+    const int32_t spawnable = 1;
+    write(reg, parent, "spawnable", 1, &spawnable);
+    swofty::log("[ui] pause options: appended Addon Settings after %d stock items", index);
+}
+
+void VmHost::setup_pause_options(const std::wstring &swofty_dir)
+{
+    // This page is emitted only for enabled addons with an eligible session option.
+    if (GetFileAttributesW((swofty_dir + L"ui\\swofty_session_settings.ui").c_str()) == INVALID_FILE_ATTRIBUTES)
+        return;
+    if (!is_ready || !a_setint || !runtime::holds(PAUSE_LIST_GATE) || !swofty::api->resolve("Ne_Make_StrFromCStr"))
+        return;
+    pause_child = reinterpret_cast<Child_t *>(runtime::find(S_PAUSE_CHILD, "pause options", "ui"));
+    pause_list_child = reinterpret_cast<Child_t *>(swofty::api->resolve("Vm_GetOrCreate_ListChild"));
+    uintptr_t site = runtime::find(S_PAUSE_ROWS, "pause options", "ui");
+    if (!pause_child || !pause_list_child || !site)
+        return;
+    auto hook = safetyhook::MidHook::create(reinterpret_cast<void *>(site),
+                                            [](safetyhook::Context &ctx) { host.append_pause_option(ctx.rbp); });
+    if (!hook) {
+        swofty::log("[ui] pause options hook failed: %s", runtime::hook_error(hook.error()).c_str());
+        return;
+    }
+    pause_hook = std::move(*hook);
+    swofty::log("[ui] pause options: native list append hook ready");
+}
+
 bool VmHost::init(uintptr_t module_base, const std::wstring &swofty_dir)
 {
     base = module_base;
@@ -393,6 +482,7 @@ bool VmHost::init(uintptr_t module_base, const std::wstring &swofty_dir)
         swofty::log("[ui] view models: Vm_Set_Int resolved to base+0x%llx (KB build has base+0xd38fd0)",
                     (unsigned long long)(a_setint - base));
     frontend::addon_page::load(swofty_dir + L"settings.json");
+    setup_pause_options(swofty_dir);
     swofty::log("[ui] view models: %s (register base+0x%llx, path base+0x%llx, set_int base+0x%llx, vtables "
                 "base+0x%llx/0x%llx/0x%llx, ui system %p, %zu factory(ies), %zu addon(s) from settings.json)",
                 is_ready ? "ready" : "off", (unsigned long long)(a_regvm ? a_regvm - base : 0),

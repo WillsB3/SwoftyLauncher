@@ -2112,3 +2112,47 @@ fn a_cloned_route_opens_its_screen_from_the_main_menu_and_back_returns_there() {
     assert_eq!(back, home_back.replace(HOME, "mine"), "{back}");
     assert!(back.contains("fe_home"), "{back}");
 }
+
+#[test]
+fn pause_routes_return_to_pause_and_preserve_existing_routes() {
+    let stock = pkg_of(vec![route_group(
+        "pause",
+        vec![route("open", vec![], "", 0, None)],
+    )]);
+    let patched = session_menu_route(&stock).unwrap();
+    assert!(has_route(&patched, "pause", "open"));
+    assert!(has_route(&patched, "pause", SESSION_MENU));
+    let homes = crate::ui::pages::session_home_plan(1);
+    let pages = [(
+        "open_addon_0".to_owned(),
+        "swofty_addon_session_0".to_owned(),
+        homes[0].screen.clone(),
+    )];
+    let groups = session_route_groups(&homes, &pages);
+    let p = Pkg::parse(&pkg_of(groups)).unwrap();
+    let root = group(&p, crate::ui::pages::SESSION_HOME).unwrap();
+    let back = root
+        .o()
+        .unwrap()
+        .at("Routes")
+        .unwrap()
+        .a()
+        .unwrap()
+        .iter()
+        .find(|r| r.o().unwrap().str_at("Id").unwrap() == "back")
+        .unwrap();
+    assert_eq!(
+        canonical(back),
+        canonical(&migrate_route(
+            "back",
+            crate::ui::pages::SESSION_HOME,
+            "pause_flow",
+            "pause"
+        ))
+    );
+    assert!(has_route(
+        &p.to_bytes().unwrap(),
+        "swofty_addon_session_0",
+        "back"
+    ));
+}

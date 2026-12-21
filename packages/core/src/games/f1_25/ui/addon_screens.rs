@@ -297,6 +297,8 @@ pub(super) fn screen_problems(built: &Screens) -> Result<Vec<String>> {
 pub(super) struct Targets {
     pub(super) homes: Vec<HomePage>,
     pub(super) pages: Vec<(String, String, String)>,
+    pub(super) session_homes: Vec<HomePage>,
+    pub(super) session_pages: Vec<(String, String, String)>,
     pub(super) setup_ids: Vec<String>,
 }
 
@@ -334,8 +336,30 @@ impl Targets {
         Self {
             homes,
             pages,
+            session_homes: Vec::new(),
+            session_pages: Vec::new(),
             setup_ids,
         }
+    }
+
+    pub(super) fn add_session(&mut self, session: &[Entry]) {
+        self.session_homes = pages::session_home_plan(session.len());
+        self.session_pages = session
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                let home = self
+                    .session_homes
+                    .iter()
+                    .find(|h| h.tiles.contains(&i))
+                    .expect("session entry has a page");
+                (
+                    format!("open_{}_{}", e.kind.key(), e.index),
+                    e.screen.clone(),
+                    home.screen.clone(),
+                )
+            })
+            .collect();
     }
 
     /// Every route group name, in the order the route check reads them.
@@ -344,6 +368,11 @@ impl Targets {
         groups.push("fe_home.mod_menu");
         groups.extend(self.pages.iter().map(|(_, s, _)| s.as_str()));
         groups.extend(self.setup_ids.iter().map(String::as_str));
+        if !self.session_homes.is_empty() {
+            groups.push("pause.swofty_session_menu");
+            groups.extend(self.session_homes.iter().map(|h| h.screen.as_str()));
+            groups.extend(self.session_pages.iter().map(|(_, s, _)| s.as_str()));
+        }
         groups
     }
 }

@@ -66,6 +66,10 @@ pub(super) fn write_persistent(
             Box::new(|d| {
                 let mut groups = patch::route_groups(&targets.homes, &targets.pages);
                 groups.extend(routing.setup_groups.iter().cloned());
+                groups.extend(patch::session_route_groups(
+                    &targets.session_homes,
+                    &targets.session_pages,
+                ));
                 let f1_world = read_frag(src_p, F1_WORLD_ROUTES, 0).unwrap_or_default();
                 let b = patch::routes(
                     d,
@@ -97,6 +101,11 @@ pub(super) fn write_persistent(
             GAME_ROUTES,
             Box::new(|d| {
                 let b = patch::anchor_routes(d, &routing.opened)?;
+                let b = if targets.session_homes.is_empty() {
+                    b
+                } else {
+                    patch::session_menu_route(&b)?
+                };
                 let b = patch::setup_routes(&b, setups, &mut placed.borrow_mut())?;
                 *game_routes_out.borrow_mut() = b.clone();
                 Ok(b)

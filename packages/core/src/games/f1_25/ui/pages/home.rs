@@ -14,11 +14,15 @@ use crate::Result;
 use crate::ui::node::*;
 use crate::ui::rows;
 
-pub fn home_screen(page: usize) -> String {
+fn named_home(base: &str, page: usize) -> String {
     match page {
-        0 => HOME.to_owned(),
-        p => format!("{HOME}_{}", p + 1),
+        0 => base.to_owned(),
+        p => format!("{base}_{}", p + 1),
     }
+}
+
+pub fn home_screen(page: usize) -> String {
+    named_home(HOME, page)
 }
 
 pub fn home_of(index: usize) -> String {
@@ -36,15 +40,26 @@ pub struct HomePage {
 }
 
 pub fn home_plan(tiles: usize) -> Vec<HomePage> {
+    plan(HOME, tiles)
+}
+
+pub fn session_home_plan(tiles: usize) -> Vec<HomePage> {
+    if tiles == 0 {
+        return Vec::new();
+    }
+    plan(super::SESSION_HOME, tiles)
+}
+
+fn plan(base: &str, tiles: usize) -> Vec<HomePage> {
     let pages = tiles.div_ceil(HOME_PAGE_TILES).max(1);
     (0..pages)
         .map(|page| HomePage {
             page,
             pages,
-            screen: home_screen(page),
+            screen: named_home(base, page),
             tiles: page * HOME_PAGE_TILES..((page + 1) * HOME_PAGE_TILES).min(tiles),
-            prev: (page > 0).then(|| home_screen(page - 1)),
-            next: (page + 1 < pages).then(|| home_screen(page + 1)),
+            prev: (page > 0).then(|| named_home(base, page - 1)),
+            next: (page + 1 < pages).then(|| named_home(base, page + 1)),
         })
         .collect()
 }
@@ -303,7 +318,12 @@ pub(super) fn finish_home(
     first: &str,
 ) -> Result<Node> {
     let home = scr.name().to_owned();
-    let last = format!("{STATE}.last");
+    let key = if home.starts_with(super::SESSION_HOME) {
+        "session_last"
+    } else {
+        "last"
+    };
+    let last = format!("{STATE}.{key}");
     for k in keyed {
         let Some(writes) = &k.writes else { continue };
         kids.push(node(

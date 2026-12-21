@@ -76,6 +76,9 @@ impl AddonOption {
         if !self.needs.is_empty() && self.kind != OptionType::Toggle {
             return Err("needs is only for a toggle".into());
         }
+        if self.in_session && (self.binds != crate::manifest::Binds::Native || self.hidden) {
+            return Err("in_session requires a visible native option".into());
+        }
         let range = self.min.is_some() || self.max.is_some() || self.step.is_some();
         match self.kind {
             OptionType::Toggle => {
@@ -252,6 +255,24 @@ mod tests {
             "id": "bridge", "type": "text", "default": "", "binds": "native", "hidden": true
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn in_session_requires_a_visible_native_option() {
+        let mut value = json!({"id":"tint", "type":"toggle", "binds":"native", "default":true});
+        let legacy: AddonOption = serde_json::from_value(value.clone()).unwrap();
+        assert!(!legacy.in_session);
+        value["in_session"] = true.into();
+        let live: AddonOption = serde_json::from_value(value.clone()).unwrap();
+        assert!(live.in_session);
+        assert!(live.validate().is_ok());
+        value["binds"] = "db".into();
+        let database: AddonOption = serde_json::from_value(value.clone()).unwrap();
+        assert!(database.validate().is_err());
+        value["binds"] = "native".into();
+        value["hidden"] = true.into();
+        let hidden: AddonOption = serde_json::from_value(value).unwrap();
+        assert!(hidden.validate().is_err());
     }
 
     #[test]

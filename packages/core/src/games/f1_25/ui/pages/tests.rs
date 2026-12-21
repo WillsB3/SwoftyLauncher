@@ -350,3 +350,32 @@ fn a_track_an_addon_brings_is_on_that_addons_tile_only() {
     assert!(matches!(&rows[0].kind, RowKind::Info(code) if code == "mugello"));
     assert_eq!(rows[1].body, "", "a track addon's page has more than its id");
 }
+
+#[test]
+fn session_pages_preserve_original_option_indices_and_exclude_other_settings() {
+    let mut a = track_addon("test.visor", true);
+    a.options = serde_json::from_value(serde_json::json!([
+        {"id":"restart","type":"toggle","binds":"db","label":"Restart","current":0,"states":[]},
+        {"id":"tint","type":"choice","binds":"native","label":"Tint","current":0,"states":[],"in_session":true},
+        {"id":"hidden","type":"toggle","binds":"native","label":"Hidden","current":0,"states":[],"in_session":true,"hidden":true},
+        {"id":"other","type":"toggle","binds":"native","label":"Other","current":0,"states":[]}
+    ])).unwrap();
+    let mut b = a.clone();
+    b.enabled = false;
+    b.id = "test.off".into();
+    let addons = [a, b];
+    let normal = entries(&addons, &[], &[]);
+    let session = session_entries(&normal);
+    assert_eq!(session.len(), 1);
+    assert_eq!(session[0].screen, "swofty_addon_session_0");
+    assert_eq!(session[0].options.len(), 1);
+    assert_eq!(session[0].options[0].o.id, "tint");
+    assert_eq!(session[0].options[0].local, 1);
+    assert_eq!(session[0].options[0].k, 1);
+    assert_eq!(normal[0].options.len(), 3);
+    assert!(session_home_plan(0).is_empty());
+    assert_eq!(session_home_plan(1)[0].screen, SESSION_HOME);
+    let pages = session_home_plan(HOME_PAGE_TILES + 1);
+    assert_eq!(pages[0].next.as_deref(), Some("swofty_session_settings_2"));
+    assert_eq!(pages[1].prev.as_deref(), Some(SESSION_HOME));
+}

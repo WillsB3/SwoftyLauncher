@@ -141,6 +141,7 @@ core/diagnostics/tyre_models.cpp: } else if (auto r = safetyhook::InlineHook::cr
 core/frontend/player_name.cpp: auto h = safetyhook::InlineHook::create(reinterpret_cast<void *>(at), reinterpret_cast<void *>(&lookup_hook)); => inline sig S_NAME
 core/frontend/player_name/copies.cpp: return WriteProcessMemory(GetCurrentProcess(), reinterpret_cast<void *>(at), data, n, &done) != 0 && done == n; => none
 core/frontend/popup.cpp: auto r = safetyhook::InlineHook::create(reinterpret_cast<void *>(a_construct), reinterpret_cast<void *>(&construct_hook)); => inline rel32 S_MOTD MOTD_CONSTRUCT
+core/frontend/ui_vm.cpp: auto hook = safetyhook::MidHook::create(reinterpret_cast<void *>(site), => mid sig S_PAUSE_ROWS
 core/frontend/ui.cpp: auto r = safetyhook::InlineHook::create(reinterpret_cast<void *>(at), reinterpret_cast<void *>(fn)); => via
 core/frontend/ui.cpp: auto r = safetyhook::MidHook::create(reinterpret_cast<void *>(at + t.anchor), fn); => via
 core/frontend/ui.cpp: install(h_resolve, a_resolve, resolve_hook, "route guard (resolve-target step)"); => inline sig T_RESOLVE

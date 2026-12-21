@@ -231,6 +231,8 @@ pub struct SessionOption {
     pub label: String,
     #[serde(default)]
     pub description: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_session: bool,
     pub current: usize,
     pub states: Vec<SessionState>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -245,6 +247,15 @@ pub struct SessionState {
 }
 
 impl SessionSettings {
+    pub fn has_in_session_settings(&self) -> bool {
+        self.addons.iter().any(|a| {
+            a.enabled
+                && a.options
+                    .iter()
+                    .any(|o| o.in_session && !o.hidden && o.binds == Binds::Native)
+        })
+    }
+
     /// The build's track packages, each with the addon that brings it, which is then a track.
     pub fn set_maps<'a>(&mut self, packages: impl Iterator<Item = (&'a TrackPackage, &'a str)>) {
         self.maps = packages
@@ -351,6 +362,7 @@ impl SessionSettings {
                         binds: o.binds,
                         label: o.title().to_owned(),
                         description: o.description.clone().unwrap_or_default(),
+                        in_session: o.in_session,
                         current: o.index(&on.value(profile, m, o)).unwrap_or(0),
                         states: o
                             .states()

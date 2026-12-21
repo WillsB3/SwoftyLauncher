@@ -349,6 +349,10 @@ The page template is `swofty_hub_<name>` and its data `view_model_data.hud_swoft
 
 The page needs your addon on in the profile. An addon has at most one `hub_tab`. A launcher before 1.5.13 rejects the field.
 
+## Session settings
+
+Set `"in_session": true` on a visible option with `"binds": "native"` to expose it in the pause menu's **Addon Settings** entry, selected with the usual menu navigation and Select controls. Toggle, choice and slider options use the same states, defaults, profile persistence and native setting watchers as the home menu. Only enabled addons with at least one such available option appear in this menu. Opt in only to values the addon can safely apply while a session is active.
+
 ## hud
 
 `hud.mfd` puts some of your options on an ADDONS page of the race MFD, after the game's own pages.

@@ -32,6 +32,10 @@ An addon's page shows 18 rows. When it has more, moving past the bottom row slid
 
 Only addons have settings. A mod's page shows its id, author and version; a track's page shows its track code, author and version. For an addon with no settings, you'll see its id and version. That makes **ADDON SETTINGS** the one place in game to see everything a profile turns on.
 
+## Addon settings during a session
+
+While a session is paused, the **Addon Settings** prompt (F9 or R3) opens a separate list of enabled addons with live settings available during the session. These settings are explicitly opted in by the addon author. Back returns to the pause menu, and changes are saved to the same active profile.
+
 ## When changes take effect
 
 Your changes save to the active profile, but when they take effect depends on the setting: a live setting reaches the addon at once, while a database setting applies after you restart the game. You can also find these settings in the launcher, in each addon's row on the **Addons** page.
