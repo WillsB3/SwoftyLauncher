@@ -1,0 +1,283 @@
+{
+  "baseline": "d966656f58cd4162b3a411befa7137a45ce98c77",
+  "candidate": "a0fa6715a7fc0f899223ca5749cfc100d1a10ec4",
+  "scenario": "Steam F1 25, Monaco Time Trial, cockpit, 1920x1080, native TAA, 60 FPS cap, RTX 3080, identical six-pass VisorFX profile; no video capture or full trace during measured laps",
+  "cpu_method": "Game process CPU time divided by wall time between successive timing-line crossings; six counterbalanced exact-revision laps",
+  "gpu_method": "Three full lap diagnostic builds with only the per-pass timing report cap changed; 36 batches per active pass; active shader GPU time is the sum of mean reported pass timings",
+  "exact_cpu": {
+    "attempts": [
+      {
+        "case": "upstream-legacy-a",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      },
+      {
+        "case": "draft-legacy-a",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      },
+      {
+        "case": "draft-native-a",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      },
+      {
+        "case": "draft-native-b",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      },
+      {
+        "case": "draft-legacy-b",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      },
+      {
+        "case": "upstream-legacy-b",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      }
+    ],
+    "cases": [
+      {
+        "run": "upstream-legacy-a",
+        "seconds": 72.999,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 72.984,
+        "game_process_cpu_cores": 1.483,
+        "pacing_windows": [],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      },
+      {
+        "run": "draft-legacy-a",
+        "seconds": 73.04,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 72.984,
+        "game_process_cpu_cores": 1.481,
+        "pacing_windows": [],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      },
+      {
+        "run": "draft-native-a",
+        "seconds": 73.145,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 73.157,
+        "game_process_cpu_cores": 1.491,
+        "pacing_windows": [],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      },
+      {
+        "run": "draft-native-b",
+        "seconds": 73.129,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 73.125,
+        "game_process_cpu_cores": 1.516,
+        "pacing_windows": [],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      },
+      {
+        "run": "draft-legacy-b",
+        "seconds": 72.999,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 73.0,
+        "game_process_cpu_cores": 1.482,
+        "pacing_windows": [],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      },
+      {
+        "run": "upstream-legacy-b",
+        "seconds": 73.052,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 73.0,
+        "game_process_cpu_cores": 1.441,
+        "pacing_windows": [
+          {
+            "frames": 3567,
+            "fps": 60,
+            "p50_ms": 16.62,
+            "p99_ms": 17.88,
+            "p999_ms": 35.12,
+            "lap_overlap_seconds": 31.82
+          }
+        ],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      }
+    ]
+  },
+  "gpu_diagnostic": {
+    "attempts": [
+      {
+        "case": "upstream-legacy-a",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      },
+      {
+        "case": "draft-legacy-a",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      },
+      {
+        "case": "draft-native-a",
+        "failure": null,
+        "restoration_blocked": false,
+        "runner_passed": true
+      }
+    ],
+    "cases": [
+      {
+        "run": "upstream-legacy-a",
+        "seconds": 73.133,
+        "pristine": true,
+        "passes": {
+          "visor-light-meter": {
+            "reports": 36,
+            "mean_report_ms": 0.0119,
+            "median_report_ms": 0.012,
+            "largest_reported_max_ms": 0.496
+          },
+          "visor-light-store": {
+            "reports": 36,
+            "mean_report_ms": 0.006,
+            "median_report_ms": 0.006,
+            "largest_reported_max_ms": 0.008
+          },
+          "visor-dirt": {
+            "reports": 36,
+            "mean_report_ms": 0.1263,
+            "median_report_ms": 0.1255,
+            "largest_reported_max_ms": 0.598
+          },
+          "visor-reflection-resolve": {
+            "reports": 36,
+            "mean_report_ms": 0.0149,
+            "median_report_ms": 0.015,
+            "largest_reported_max_ms": 0.386
+          },
+          "helmet-surround": {
+            "reports": 36,
+            "mean_report_ms": 0.1015,
+            "median_report_ms": 0.102,
+            "largest_reported_max_ms": 0.445
+          }
+        },
+        "elapsed_seconds": 73.172,
+        "game_process_cpu_cores": 1.48,
+        "pacing_windows": [
+          {
+            "frames": 3566,
+            "fps": 60,
+            "p50_ms": 16.62,
+            "p99_ms": 17.88,
+            "p999_ms": 46.88,
+            "lap_overlap_seconds": 30.97
+          }
+        ],
+        "reported_gpu_ms": 0.2606,
+        "optical_gpu_ms": 0.1343
+      },
+      {
+        "run": "draft-legacy-a",
+        "seconds": 73.021,
+        "pristine": true,
+        "passes": {
+          "visor-light-meter": {
+            "reports": 36,
+            "mean_report_ms": 0.013,
+            "median_report_ms": 0.013,
+            "largest_reported_max_ms": 0.016
+          },
+          "visor-light-store": {
+            "reports": 36,
+            "mean_report_ms": 0.0058,
+            "median_report_ms": 0.006,
+            "largest_reported_max_ms": 0.473
+          },
+          "visor-dirt": {
+            "reports": 36,
+            "mean_report_ms": 0.1257,
+            "median_report_ms": 0.125,
+            "largest_reported_max_ms": 0.603
+          },
+          "visor-reflection-resolve": {
+            "reports": 36,
+            "mean_report_ms": 0.0147,
+            "median_report_ms": 0.015,
+            "largest_reported_max_ms": 0.017
+          },
+          "helmet-surround": {
+            "reports": 36,
+            "mean_report_ms": 0.103,
+            "median_report_ms": 0.103,
+            "largest_reported_max_ms": 0.54
+          }
+        },
+        "elapsed_seconds": 72.968,
+        "game_process_cpu_cores": 1.507,
+        "pacing_windows": [],
+        "reported_gpu_ms": 0.2622,
+        "optical_gpu_ms": 0.1365
+      },
+      {
+        "run": "draft-native-a",
+        "seconds": 73.178,
+        "pristine": true,
+        "passes": {
+          "visor-light-meter": {
+            "reports": 36,
+            "mean_report_ms": 0.1007,
+            "median_report_ms": 0.1,
+            "largest_reported_max_ms": 0.594
+          },
+          "visor-light-store": {
+            "reports": 36,
+            "mean_report_ms": 0.0056,
+            "median_report_ms": 0.006,
+            "largest_reported_max_ms": 0.007
+          },
+          "visor-dirt": {
+            "reports": 36,
+            "mean_report_ms": 0.1205,
+            "median_report_ms": 0.121,
+            "largest_reported_max_ms": 0.581
+          },
+          "visor-reflection-resolve": {
+            "reports": 36,
+            "mean_report_ms": 0.0144,
+            "median_report_ms": 0.014,
+            "largest_reported_max_ms": 0.017
+          },
+          "helmet-surround": {
+            "reports": 36,
+            "mean_report_ms": 0.0998,
+            "median_report_ms": 0.101,
+            "largest_reported_max_ms": 0.422
+          }
+        },
+        "elapsed_seconds": 73.203,
+        "game_process_cpu_cores": 1.535,
+        "pacing_windows": [],
+        "reported_gpu_ms": 0.341,
+        "optical_gpu_ms": 0.2205
+      }
+    ]
+  }
+}
