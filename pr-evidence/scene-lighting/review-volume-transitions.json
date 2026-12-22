@@ -1,0 +1,33 @@
+{
+  "video_frames": 6080,
+  "lap_meter_frames": 4381,
+  "video_timing_scale": 0.9989465475490129,
+  "missing_volume_samples": 28,
+  "transition_windows": [
+    {
+      "first_video_second": 51.35740664632728,
+      "last_video_second": 51.45830024762974,
+      "missing_volume_samples": 7,
+      "decoded_video_frames": 96,
+      "max_liner_gain_step_percentage_points": 16,
+      "liner_gain_range": [
+        36,
+        84
+      ]
+    },
+    {
+      "first_video_second": 89.53814264019812,
+      "last_video_second": 89.87278973362703,
+      "missing_volume_samples": 21,
+      "decoded_video_frames": 110,
+      "max_liner_gain_step_percentage_points": 21,
+      "liner_gain_range": [
+        9,
+        86
+      ]
+    }
+  ],
+  "whole_lap_max_liner_gain_step_percentage_points": 40,
+  "whole_lap_median_step_percentage_points": 0.0,
+  "timing_note": "Transition windows include a 0.75 second cue uncertainty margin on each side; no exact frame association claimed."
+}
