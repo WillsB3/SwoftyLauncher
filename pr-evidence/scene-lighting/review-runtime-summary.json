@@ -1,0 +1,337 @@
+{
+  "pr_head": "f0fc70a5593dd58db73f341b96262563f1475524",
+  "native_revision": "a7d610117cc9c98ae549e632777bfb120e532cf4",
+  "sdk_revision": "ae909539f6f3e19bd15ca5e680467c53687a5c98",
+  "game": "F1 25 Steam depot 26566308",
+  "native_core_sha256": "65AB6AEF8EE18824B4BF60F8A767AB3C8E512A0F171F26CA4379F72376B4687F",
+  "witness_cases": [
+    {
+      "case": "lifecycle-dynamic-hdr",
+      "restored": true,
+      "matched_live_or_replay": 2825,
+      "unqualified_live_or_replay": 0,
+      "mismatched_contexts": 0,
+      "resource_counters": {
+        "wildcard_aliases": 0,
+        "cross_queue_resources": 1,
+        "rejected_views": 81
+      },
+      "lighting_log_rows": 6546,
+      "captures": [
+        {
+          "name": "before-resize",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "after-resize",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "after-resize-restored",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "after-alt-tab",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "after-restart",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        }
+      ]
+    },
+    {
+      "case": "wet-native-replay",
+      "restored": true,
+      "matched_live_or_replay": 4459,
+      "unqualified_live_or_replay": 0,
+      "mismatched_contexts": 0,
+      "resource_counters": {
+        "wildcard_aliases": 0,
+        "cross_queue_resources": 1,
+        "rejected_views": 82
+      },
+      "lighting_log_rows": 8108,
+      "captures": [
+        {
+          "name": "cockpit-before-replay",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "cockpit-last-replay",
+          "view": "cockpit",
+          "flags": "replay",
+          "mask": 31
+        },
+        {
+          "name": "cockpit-after-resume",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "tcam-before-replay",
+          "view": "tcam",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "trackside-last-replay",
+          "view": "trackside",
+          "flags": "replay",
+          "mask": 31
+        },
+        {
+          "name": "trackside-after-resume",
+          "view": "tcam",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "flashback-before-rewind",
+          "view": "tcam",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "flashback-later-replay-point",
+          "view": "tcam",
+          "flags": "replay",
+          "mask": 31
+        },
+        {
+          "name": "flashback-rewind-point",
+          "view": "tcam",
+          "flags": "replay",
+          "mask": 31
+        },
+        {
+          "name": "flashback-after-resume",
+          "view": "tcam",
+          "flags": "none",
+          "mask": 31
+        }
+      ],
+      "weather_note": "Clear actual conditions on this copied fixture; replay and payload coverage."
+    },
+    {
+      "case": "catalog-mips",
+      "restored": true,
+      "matched_live_or_replay": 83,
+      "unqualified_live_or_replay": 0,
+      "mismatched_contexts": 0,
+      "resource_counters": {
+        "wildcard_aliases": 0,
+        "cross_queue_resources": 0,
+        "rejected_views": 80
+      },
+      "lighting_log_rows": 125,
+      "captures": [
+        {
+          "name": "catalog-activated",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "catalog-reactivated",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        }
+      ]
+    },
+    {
+      "case": "no-opt-in",
+      "restored": true,
+      "matched_live_or_replay": 0,
+      "unqualified_live_or_replay": null,
+      "mismatched_contexts": 0,
+      "resource_counters": null,
+      "lighting_log_rows": 0,
+      "captures": [
+        {
+          "name": "cockpit-live-start",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 0
+        },
+        {
+          "name": "cockpit-live-later",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 0
+        }
+      ]
+    },
+    {
+      "case": "true-hdr-final",
+      "restored": true,
+      "matched_live_or_replay": 2582,
+      "unqualified_live_or_replay": 0,
+      "mismatched_contexts": 0,
+      "resource_counters": {
+        "wildcard_aliases": 0,
+        "cross_queue_resources": 0,
+        "rejected_views": 78
+      },
+      "lighting_log_rows": 3498,
+      "captures": [
+        {
+          "name": "cockpit-live-start",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "cockpit-live-later",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        }
+      ]
+    },
+    {
+      "case": "xess-fg-requested",
+      "restored": true,
+      "matched_live_or_replay": 6358,
+      "unqualified_live_or_replay": 0,
+      "mismatched_contexts": 0,
+      "resource_counters": {
+        "wildcard_aliases": 0,
+        "cross_queue_resources": 0,
+        "rejected_views": 79
+      },
+      "lighting_log_rows": 8571,
+      "captures": [
+        {
+          "name": "cockpit-before-replay",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "cockpit-last-replay",
+          "view": "cockpit",
+          "flags": "replay",
+          "mask": 31
+        },
+        {
+          "name": "cockpit-after-resume",
+          "view": "cockpit",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "tcam-before-replay",
+          "view": "tcam",
+          "flags": "none",
+          "mask": 31
+        },
+        {
+          "name": "tcam-last-replay",
+          "view": "tcam",
+          "flags": "replay",
+          "mask": 31
+        },
+        {
+          "name": "tcam-after-resume",
+          "view": "tcam",
+          "flags": "none",
+          "mask": 31
+        }
+      ]
+    }
+  ],
+  "lifecycle": {
+    "dynamic_resolution_setting": true,
+    "internal_scale_unmeasured": true,
+    "picture_sizes": [
+      [
+        1920,
+        1080
+      ],
+      [
+        1436,
+        800
+      ],
+      [
+        1920,
+        1080
+      ]
+    ],
+    "alt_tab_recovered": true,
+    "same_process_race_start_events": [
+      1,
+      2
+    ],
+    "direct_only_matched_menu_samples": 51,
+    "cross_queue_recovery_seconds": 4.036
+  },
+  "hdr": {
+    "swapchain_format": 24,
+    "colour_space": 12,
+    "windows_original_hdr": 0,
+    "windows_restored_hdr": 0
+  },
+  "xess": {
+    "requested_frame_generation": true,
+    "native_frame_generation_initialized": false,
+    "note": "Six rendered witness captures, valid replay transitions, restored."
+  },
+  "production": [
+    {
+      "scenario": "Singapore at night, native TAA",
+      "matched_mask_30_or_31": 1871,
+      "marks_at_tearoff": 9,
+      "film_triangles": 20,
+      "film_pass_result": 0,
+      "gesture_seconds": 2.251,
+      "allowance": [
+        2,
+        1,
+        2
+      ],
+      "restored": true
+    },
+    {
+      "scenario": "Wet Imola with RainFX and actual FSR 3 frame generation",
+      "matched_mask_30_or_31": 1514,
+      "rainfall": 0.66,
+      "track_wetness": 0.66,
+      "marks_at_tearoff": 8,
+      "film_triangles": 21,
+      "film_pass_result": 0,
+      "gesture_seconds": 2.265,
+      "water_sweep_clear_rebuild": true,
+      "restored": true
+    }
+  ],
+  "monaco": {
+    "matched_mask31_cockpit_samples": 6828,
+    "matched_mask30_cockpit_samples": 333,
+    "cross_queue_resources": 0,
+    "wildcard_aliases": 0,
+    "mismatched_contexts": 0,
+    "lap_seconds": 73.016,
+    "liner_gain_before_inside_after": [
+      83,
+      5,
+      68
+    ],
+    "native_optical_mask": 7,
+    "restored": true
+  }
+}
