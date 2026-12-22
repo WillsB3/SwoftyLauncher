@@ -1,0 +1,170 @@
+{
+  "previous_native": "a0fa6715a7fc0f899223ca5749cfc100d1a10ec4",
+  "review_native": "a7d610117cc9c98ae549e632777bfb120e532cf4",
+  "same_final_shader_sdk": "ae909539f6f3e19bd15ca5e680467c53687a5c98",
+  "scenario": "Steam F1 25 Monaco cockpit Time Trial, RTX 3080, native TAA 1920x1080 at 60 FPS, same final SDK consumer, no video capture or full trace",
+  "cpu_method": "Counterbalanced old/new/new/old exact native loader laps, process CPU time divided by elapsed wall time between timing lines",
+  "cpu": {
+    "attempts": [
+      {
+        "runner_passed": true,
+        "case": "baseline-native-a",
+        "failure": null,
+        "restoration_blocked": false
+      },
+      {
+        "runner_passed": true,
+        "case": "draft-native-a",
+        "failure": null,
+        "restoration_blocked": false
+      },
+      {
+        "runner_passed": true,
+        "case": "draft-native-b",
+        "failure": null,
+        "restoration_blocked": false
+      },
+      {
+        "runner_passed": true,
+        "case": "baseline-native-b",
+        "failure": null,
+        "restoration_blocked": false
+      }
+    ],
+    "cases": [
+      {
+        "run": "baseline-native-a",
+        "seconds": 73.193,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 73.125,
+        "game_process_cpu_cores": 1.499,
+        "pacing_windows": [
+          {
+            "frames": 3574,
+            "fps": 60,
+            "p50_ms": 16.62,
+            "p99_ms": 17.88,
+            "p999_ms": 18.88,
+            "lap_overlap_seconds": 32.92
+          }
+        ],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      },
+      {
+        "run": "draft-native-a",
+        "seconds": 73.043,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 73.094,
+        "game_process_cpu_cores": 1.497,
+        "pacing_windows": [
+          {
+            "frames": 3576,
+            "fps": 60,
+            "p50_ms": 16.62,
+            "p99_ms": 17.88,
+            "p999_ms": 19.62,
+            "lap_overlap_seconds": 32.7
+          }
+        ],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      },
+      {
+        "run": "draft-native-b",
+        "seconds": 72.835,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 72.844,
+        "game_process_cpu_cores": 1.429,
+        "pacing_windows": [
+          {
+            "frames": 3573,
+            "fps": 60,
+            "p50_ms": 16.62,
+            "p99_ms": 17.88,
+            "p999_ms": 19.12,
+            "lap_overlap_seconds": 32.74
+          }
+        ],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      },
+      {
+        "run": "baseline-native-b",
+        "seconds": 72.901,
+        "pristine": true,
+        "passes": {},
+        "elapsed_seconds": 72.875,
+        "game_process_cpu_cores": 1.44,
+        "pacing_windows": [
+          {
+            "frames": 3576,
+            "fps": 60,
+            "p50_ms": 16.62,
+            "p99_ms": 17.88,
+            "p999_ms": 20.38,
+            "lap_overlap_seconds": 33.18
+          }
+        ],
+        "reported_gpu_ms": null,
+        "optical_gpu_ms": null
+      }
+    ]
+  },
+  "gpu_method": "One full lap with only the existing timing-report cap extended in the review native code, same final SDK consumer",
+  "gpu": {
+    "run": "lap",
+    "seconds": 73.084,
+    "pristine": true,
+    "passes": {
+      "visor-light-meter": {
+        "reports": 36,
+        "mean_report_ms": 0.1056,
+        "median_report_ms": 0.1025,
+        "largest_reported_max_ms": 0.782
+      },
+      "visor-light-store": {
+        "reports": 36,
+        "mean_report_ms": 0.0059,
+        "median_report_ms": 0.006,
+        "largest_reported_max_ms": 0.008
+      },
+      "visor-dirt": {
+        "reports": 36,
+        "mean_report_ms": 0.1308,
+        "median_report_ms": 0.132,
+        "largest_reported_max_ms": 0.453
+      },
+      "visor-reflection-resolve": {
+        "reports": 36,
+        "mean_report_ms": 0.0152,
+        "median_report_ms": 0.015,
+        "largest_reported_max_ms": 0.018
+      },
+      "helmet-surround": {
+        "reports": 36,
+        "mean_report_ms": 0.1069,
+        "median_report_ms": 0.108,
+        "largest_reported_max_ms": 0.123
+      }
+    },
+    "elapsed_seconds": 73.093,
+    "game_process_cpu_cores": 1.481,
+    "pacing_windows": [
+      {
+        "frames": 3579,
+        "fps": 60,
+        "p50_ms": 16.62,
+        "p99_ms": 17.62,
+        "p999_ms": 19.88,
+        "lap_overlap_seconds": 33.64
+      }
+    ]
+  },
+  "active_gpu_ms": 0.3644,
+  "optical_gpu_ms": 0.2336,
+  "pacing_note": "The qualifying 60-second pacing window overlaps 33.64 seconds of the lap and includes earlier session activity; full-lap frame-time equivalence was not measured."
+}
