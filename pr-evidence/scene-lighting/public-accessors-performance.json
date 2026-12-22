@@ -279,5 +279,40 @@
         "optical_gpu_ms": 0.2205
       }
     ]
+  },
+  "overlapping_session_pacing_windows": [
+    {
+      "fps": 60,
+      "case": "upstream-legacy-a",
+      "p99_ms": 17.88,
+      "p999_ms": 46.88,
+      "lap_overlap_seconds": 30.97,
+      "p50_ms": 16.62
+    },
+    {
+      "fps": 60,
+      "case": "draft-legacy-a",
+      "p99_ms": 17.88,
+      "p999_ms": 80.62,
+      "lap_overlap_seconds": 29.33,
+      "p50_ms": 16.62
+    },
+    {
+      "fps": 60,
+      "case": "draft-native-a",
+      "p99_ms": 17.88,
+      "p999_ms": 115.0,
+      "lap_overlap_seconds": 28.63,
+      "p50_ms": 16.62
+    }
+  ],
+  "pacing_note": "The 60-second windows overlap the measured lap only partially and include the run-up to the lap timing line, so these values cannot establish full-lap end-to-end parity. The in-lap GPU pass batches cover the full measured laps.",
+  "observer_sample_events": {
+    "candidate_legacy_a": 0,
+    "candidate_native_b": 120,
+    "candidate_legacy_b": 0,
+    "upstream_legacy_a": 0,
+    "upstream_legacy_b": 0,
+    "candidate_native_a": 120
   }
 }
