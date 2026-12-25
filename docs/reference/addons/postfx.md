@@ -515,6 +515,11 @@ or the starting shader configuration asks for it. Start the game with the reques
 selected. The producer reads the game's volume density atlas. Unsupported builds leave the sample
 unavailable.
 
+Exposure is an estimate. The producer scans up to 1,024 volume rows in 32 groups and samples up
+to three candidates per group along nine rays from the camera. Overlapping volumes can contribute
+together. If more than three eligible rows land in one group, only the three highest-ranked rows
+contribute, so the estimate can still be low.
+
 ### Replacing stock lens droplets
 
 A native addon can call `swofty::postfx::replace_stock_lens(addon_id, pass, true)` before entering a
